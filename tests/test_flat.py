@@ -59,8 +59,8 @@ def test_names_are_unique_without_case():
     assert names.page("nodes/workflows/DFT/Defects.md") == "brain/Defects-DFT.md"
     assert names.page("nodes/materials/FePt/defects.md") == "brain/defects-FePt.md"
     assert names.page("nodes/materials/FePt/index.md") == "brain/FePt.md"
-    assert names.file("nodes/materials/FePt/files/image.png") == "files/image.png"
-    assert names.file("nodes/workflows/DFT/files/image.png") == "files/DFT-image.png"
+    assert names.file("nodes/materials/FePt/files/image.png") == "raw/image.png"
+    assert names.file("nodes/workflows/DFT/files/image.png") == "raw/DFT-image.png"
 
 
 # ------------------------------------------------------------------ flatten
@@ -81,9 +81,9 @@ def test_flatten_turns_folders_into_nodes_and_links_follow(brain_dir, wiki):
     assert "nodes" not in front(v / "brain" / "Scratch.md")
     text = (v / "brain" / "Getting-started.md").read_text()
     assert "brain/Installing.md#requirements" in text
-    assert "files/plot.png" in text and (v / "files" / "plot.png").is_file()
+    assert "raw/plot.png" in text and (v / "raw" / "plot.png").is_file()
     files = b.lock["sources"]["proj-wiki"]["files"]
-    assert "brain/Getting-started.md" in files and "files/plot.png" in files
+    assert "brain/Getting-started.md" in files and "raw/plot.png" in files
     assert b.lock["redirects"]["nodes/workflows/Guides/Getting-started.md"] == "brain/Getting-started.md"
     assert "vault/private/" in (brain_dir / ".gitignore").read_text()
     assert "vault/brain/" in (brain_dir / "AGENTS.md").read_text()
@@ -108,6 +108,27 @@ def test_flatten_a_brain_made_before_head_nodes(brain_dir, wiki):
     assert front(v / "brain" / "Scratch.md")["nodes"] == ["workflows"]       # the source's node
     assert front(v / "brain" / "workflows.md")["node"] is True
     assert project.load(brain_dir).source(source["id"])["place"]["Guides/"] == "workflows/guides"
+
+
+def test_raw_holds_attachments_and_files_to_harvest(brain_dir, wiki):
+    folder_brain(brain_dir, wiki)
+    v = brain_dir / "vault"
+    (v / "sources" / "review.pdf").write_bytes(b"%PDF-1.4 review")
+    (v / "sources" / "old.pdf").write_bytes(b"%PDF-1.4 old")
+    (v / "nodes" / "workflows" / "Old-note.md").write_text(
+        "---\ntitle: Old note\nharvested_from: sources/old.pdf\n---\n\nSummary of [old](sources/old.pdf).\n")
+    flat.flatten(project.load(brain_dir))
+    structure.refresh(project.load(brain_dir))
+    assert not (v / "sources").exists() and not (v / "files").exists()
+    assert (v / "raw" / "review.pdf").is_file() and (v / "raw" / "plot.png").is_file()
+    assert front(v / "brain" / "Old-note.md")["harvested_from"] == "raw/old.pdf"
+    (v / "raw" / "stray.png").write_bytes(b"png")
+    structure.refresh(project.load(brain_dir))
+    tasks = (brain_dir / "knowledge" / "tasks.md").read_text()
+    harvest = tasks.split("## Files to harvest")[1].split("##")[0]
+    unused = tasks.split("## Files no page uses")[1]
+    assert "`raw/review.pdf`" in harvest and "old.pdf" not in harvest and "stray" not in harvest
+    assert "`raw/stray.png`" in unused and "plot.png" not in unused
 
 
 def test_flatten_dry_run_changes_nothing(brain_dir, wiki):

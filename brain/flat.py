@@ -6,10 +6,10 @@
                         the node pages
         index.md        the Brain page: the head nodes
         <head node>.md  one page per head node in brain.yml
-      files/            attachments (images, PDFs, scripts), flat
+      raw/              every file that is not a page, flat: attachments pages use (images,
+                        scripts, plots) and material to harvest (PDF, spreadsheets, slides)
       contents/         the contents page (`paths.contents` in brain.yml)
       database/         the Database page and AiiDA results (`paths.database`)
-      sources/          files to harvest (PDF, spreadsheets, slides)
       private/          private notes: on this computer only, never committed or published
 
 Nothing has to be filed. A page belongs to nodes through its front matter, never through
@@ -46,9 +46,11 @@ from brain.links import find_targets, is_external, split_anchor
 from brain.pages import GENERATED_RE, set_block, set_front, split_front_matter
 from brain.project import Brain, BrainError
 
-BRAIN, FILES, PRIVATE = "brain", "files", "private"
+BRAIN, FILES, PRIVATE = "brain", "raw", "private"
+# Documents in raw/ that no page uses wait to be harvested: summarised in a note page.
+DOCUMENTS = {".pdf", ".xlsx", ".xls", ".csv", ".tsv", ".pptx", ".ppt", ".docx", ".doc", ".odt", ".ods", ".odp"}
 BRAIN_PAGE = f"{BRAIN}/index.md"
-ATTACH_DIRS = {"files", "images", "image", "img", "uploads", "assets", "attachments", "figures"}
+ATTACH_DIRS = {"files", "raw", "sources", "images", "image", "img", "uploads", "assets", "attachments", "figures"}
 SUGGEST_MIN = 0.18    # a page is suggested for a node only above this similarity
 CLUSTER_MIN = 0.25    # two pages are strongly connected above this similarity (or by a link)
 CLUSTER_SIZE = 4      # smallest group of pages proposed as a possible node
@@ -118,7 +120,7 @@ class Names:
         return self.claim(BRAIN, name, ".md", list(reversed(folders)))
 
     def file(self, rel: str) -> str:
-        """vault/files/<name> for an attachment; on a clash the folder above it is added
+        """vault/raw/<name> for a file that is not a page; on a clash the folder above it is added
         in front (image.png -> FePt-image.png)."""
         parts = rel.split("/")
         base, ext = posixpath.splitext(parts[-1])
@@ -216,9 +218,11 @@ def flatten(brain: Brain, *, dry_run: bool = False) -> list[str]:
         raise BrainError("give the brain its head nodes first: `brain build --configure "
                          "--head-node \"name: what belongs there\"`")
     head_names = {n["name"] for n in heads}
-    keep_tops = {structure.contents_dir(brain), structure.database_dir(brain), structure.SOURCES, PRIVATE}
+    keep_tops = {structure.contents_dir(brain), structure.database_dir(brain), PRIVATE}
     files = sorted(moves._files(brain))
-    movable = [f for f in files if f != "index.md" and f.split("/", 1)[0] not in keep_tops]
+    # vault/sources/ (files to harvest) joins the attachments in vault/raw/
+    movable = [f for f in files if f != "index.md" and f.split("/", 1)[0] not in keep_tops
+               and f != f"{structure.SOURCES}/.gitkeep"]
     if any(f.split("/", 1)[0] in (BRAIN, FILES) for f in movable):
         raise BrainError(f"vault/{BRAIN}/ or vault/{FILES}/ already exists: move it aside first")
 
@@ -304,6 +308,18 @@ def flatten(brain: Brain, *, dry_run: bool = False) -> list[str]:
         new = set_front(text, **keys)
         if new != text:
             (brain.vault / path).write_text(new, encoding="utf-8", newline="\n")
+    # notes on harvested files point at where the file is now (sources/x -> raw/x)
+    for path in (p for p in mapping.values() if p.endswith(".md")):
+        text = _read(brain, path)
+        front, _ = split_front_matter(text)
+        keys = {k: mapping[str(front[k]).lstrip("/")] for k in ("harvested_from", "source_file")
+                if front.get(k) and str(front[k]).lstrip("/") in mapping}
+        if keys:
+            (brain.vault / path).write_text(set_front(text, **keys), encoding="utf-8", newline="\n")
+    keep = brain.vault / structure.SOURCES / ".gitkeep"
+    if keep.is_file():
+        keep.unlink()
+        _remove_empty(brain.vault / structure.SOURCES)
 
     # brain.yml: flat, and `place` rules that named a folder now name its node. Other rules
     # are kept as written ("materials/FePt": FePt, under materials; created by brain update).
@@ -438,7 +454,7 @@ def share(brain: Brain, note: str, *, dry_run: bool = False) -> list[str]:
 
 def ensure_pages(brain: Brain) -> list[str]:
     """What a flat brain needs: the Brain page, a page per head node, the contents page,
-    vault/sources/, AGENTS.md and the files pointing AI assistants to it."""
+    vault/raw/, AGENTS.md and the files pointing AI assistants to it."""
     from brain import structure
     out = []
 
@@ -468,10 +484,23 @@ def ensure_pages(brain: Brain) -> list[str]:
                     write(node_path(name), set_front("", title=name, node=True,
                                                      part_of=[parent] if parent else None))
     write(f"{structure.contents_dir(brain)}/index.md", structure.GUIDE_PAGE)
-    keep = brain.vault / structure.SOURCES / ".gitkeep"
-    if not keep.exists():
+    keep = brain.vault / FILES / ".gitkeep"
+    if not (brain.vault / FILES).is_dir():
         keep.parent.mkdir(parents=True, exist_ok=True)
         keep.write_text("", encoding="utf-8")
+    # files dropped into vault/sources/ (the folder brains used to have for this) join raw/
+    from brain import moves
+    old = brain.vault / structure.SOURCES
+    if old.is_dir():
+        names = Names(moves._files(brain))
+        mapping = {f.relative_to(brain.vault).as_posix(): None for f in sorted(old.rglob("*"))
+                   if f.is_file() and f.name != ".gitkeep"}
+        mapping = {f: names.file(f) for f in mapping}
+        if mapping:
+            moves.apply_moves(brain, mapping)
+            out.append(f"{len(mapping)} files moved from vault/{structure.SOURCES}/ to vault/{FILES}/")
+        (old / ".gitkeep").unlink(missing_ok=True)
+        _remove_empty(old)
     agents = brain.root / "AGENTS.md"
     if agents.is_file() and agents.read_text(encoding="utf-8") == structure.AGENTS:
         agents.write_text(AGENTS, encoding="utf-8", newline="\n")  # the stock one, for folders
@@ -662,13 +691,14 @@ def refresh(brain: Brain, *, dry_run: bool = False) -> list[str]:
             guide_writes[guide] = new
 
     limit = int(brain.config.get("task_limit") or structure.TASK_LIMIT)
+    harvest, unused_files = _raw_tasks(brain)
     tasks = {
         "possible nodes": _possible_nodes(content, fronts, titles, index, nodes, shared, texts)[:limit],
-        "to harvest": _to_harvest(brain, content, fronts)[:limit],
+        "to harvest": harvest[:limit],
         "unknown nodes": [f"- `{n}`, used by {', '.join(f'`{p}`' for p in sorted(ps)[:5])}"
                           for n, ps in sorted(unknown.items())],
         "deleted upstream": upstream.describe_gone(brain)[:limit],
-        "unused files": [f"- `{f}`" for f in _unused_files(brain)][:limit],
+        "unused files": unused_files[:limit],
     }
     counts = {k: len(v) for k, v in tasks.items()}
     if not dry_run:
@@ -784,37 +814,20 @@ def _possible_nodes(content, fronts, titles, index, nodes, shared, texts) -> lis
     return out
 
 
-def _to_harvest(brain: Brain, content, fronts) -> list[str]:
-    from brain import structure
-    referenced = set()
-    for text in content.values():
-        for t in find_targets(text):
-            path = split_anchor(t.dest)[0].lstrip("/")
-            if path.startswith(structure.SOURCES + "/"):
-                referenced.add(path)
-    for f in fronts.values():
-        for key in ("harvested_from", "source_file"):
-            if f.get(key):
-                referenced.add(str(f[key]).lstrip("/"))
-    out = []
-    src = brain.vault / structure.SOURCES
-    if src.is_dir():
-        for f in sorted(src.rglob("*")):
-            rel = f.relative_to(brain.vault).as_posix()
-            if f.is_file() and not f.name.startswith(".") and rel not in referenced:
-                out.append(f"- `{rel}`")
-    return out
-
-
-def _unused_files(brain: Brain) -> list[str]:
+def _raw_tasks(brain: Brain) -> tuple[list[str], list[str]]:
+    """Files in vault/raw/ that no page uses (no link, no `harvested_from`): documents (PDF,
+    spreadsheets, slides) to harvest, and other files (images, scripts) no page uses."""
     from brain import moves
-    base = brain.vault / FILES
-    if not base.is_dir():
-        return []
+    if not (brain.vault / FILES).is_dir():
+        return [], []
     all_files = moves._files(brain)
     used = set()
     for page in (f for f in all_files if f.endswith(".md")):
         text = (brain.vault / page).read_text(encoding="utf-8", errors="replace")
+        front, _ = split_front_matter(text)
+        for key in ("harvested_from", "source_file"):
+            if front.get(key):
+                used.add(str(front[key]).lstrip("/"))
         dests = [t.dest for t in find_targets(text)] + [m.group(2) for m in moves.SVG_HREF_RE.finditer(text)] \
             + re.findall(r'<img\b[^>]*?\bsrc="([^"]+)"', text)
         for dest in dests:
@@ -823,7 +836,11 @@ def _unused_files(brain: Brain) -> list[str]:
             found = moves._resolve(split_anchor(dest)[0], posixpath.dirname(page), all_files)
             if found:
                 used.add(found[0])
-    return sorted(f for f in all_files if f.startswith(FILES + "/") and f not in used)
+    unused = sorted(f for f in all_files if f.startswith(FILES + "/") and f not in used
+                    and not posixpath.basename(f).startswith("."))
+    docs = [f"- `{f}`" for f in unused if posixpath.splitext(f)[1].lower() in DOCUMENTS]
+    other = [f"- `{f}`" for f in unused if posixpath.splitext(f)[1].lower() not in DOCUMENTS]
+    return docs, other
 
 
 def _tasks_page(tasks: dict[str, list[str]]) -> str:
@@ -835,17 +852,18 @@ def _tasks_page(tasks: dict[str, list[str]]) -> str:
                            "and that no node holds yet. If a group is one topic, make it a node: a page "
                            "with `node: true` and `part_of: [<node>]`, and add its name to the pages' "
                            "`nodes`. Leave a group that is not one topic."),
-        "to harvest": ("Files to harvest", "For each file, write a source note with `harvested_from: <path>` "
-                       "in its front matter, a link to the file, a summary and key values with page "
-                       "references."),
+        "to harvest": ("Files to harvest", f"Documents in vault/{FILES}/ that no page uses yet. For each, "
+                       "write a note page with `harvested_from: <path>` and `nodes` in its front matter, a "
+                       "link to the file, a summary and key values with page references."),
         "unknown nodes": ("Unknown nodes", "Names used in `nodes` or `part_of` that no node page has. Fix the "
                           "name, or make the node: a page in vault/brain/ with that name and `node: true`."),
         "deleted upstream": ("Deleted in the source", "Pages their wiki or repository deleted. Decide with the "
                              "person whether each is wrong (remove it) or still useful (keep it; it stays the "
                              "brain's own page). `brain prune` removes, in one go, those not edited, not "
                              "linked and without typed connections."),
-        "unused files": ("Files no page uses", f"Attachments in vault/{FILES}/ that no page links to. Link "
-                         "them from the page they belong to, or ask the person whether they can be removed."),
+        "unused files": ("Files no page uses", f"Other files in vault/{FILES}/ (images, scripts) that no page "
+                         "links to. Link them from the page they belong to, or ask the person whether they "
+                         "can be removed."),
     }
     for key, items in tasks.items():
         title, how = heads[key]
@@ -938,11 +956,11 @@ apply to any AI assistant (Claude, Copilot, Codex, Gemini, ...). Pages are Markd
 - A page in no node is normal. It appears in the brain with no edges until it connects.
 - `suggested_nodes:` is added by `brain update` from shared words. Move a suggestion into
   `nodes` to confirm it, or delete it to reject it (it is not suggested again).
-- `vault/files/`: attachments (images, scripts, PDFs), in one folder.
+- `vault/raw/`: every file that is not a page, in one folder: attachments pages use
+  (images, scripts, plots) and material people drop in to be harvested (PDF, Excel,
+  slides). A document no page uses yet gets a note page that summarises it.
 - The contents page (`vault/contents/` by default; `paths.contents` in `brain.yml`) and the
   Database page (`vault/database/`; `paths.database`) are written by `brain`. Leave them.
-- `vault/sources/`: files people drop in to be harvested (PDF, Excel, slides). They are not
-  pages; each one gets a source note.
 - `vault/private/`: the person's private notes. Git ignores it: never copy its content into
   shared pages, and never link to it from them.
 - Pages imported from a wiki or repository keep `source` and `source_path` in their front
@@ -965,8 +983,8 @@ When asked to update the brain:
    - **Possible nodes**: groups of connected pages no node holds. If a group is one topic,
      make it a node: a page in `vault/brain/` with `node: true`, `part_of: [<the node(s) it
      sits under>]` and a short description, and add its name to its pages' `nodes`.
-   - **Files to harvest**: for each file in `vault/sources/`, write a source note. Front
-     matter: `title`, `harvested_from: sources/<file>`, `nodes`. Body: a link to the file,
+   - **Files to harvest**: for each document in `vault/raw/`, write a note page. Front
+     matter: `title`, `harvested_from: raw/<file>`, `nodes`. Body: a link to the file,
      a short summary, and key values, each with the page it is on. Quote numbers exactly.
    - **Unknown nodes**: fix the name or make the node.
    - **Deleted in the source**: ask the person whether each page was wrong (remove it with
@@ -985,7 +1003,7 @@ are for a person only: leave them.
 
 - Never edit between `<!-- brain:... start -->` and `<!-- brain:... end -->`: those
   sections are rewritten by `brain update`.
-- Never edit `brain.lock`, or anything in `vault/sources/`.
+- Never edit `brain.lock`, or the files in `vault/raw/`.
 - Links are written from the vault root, e.g. `[Cormorant](brain/Cormorant.md)`. Rename a
   page with `brain move <page> <new name>`, so links to it follow.
 - "Related" lists are suggestions from shared words, not facts. When answering

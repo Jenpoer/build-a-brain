@@ -429,7 +429,7 @@ def _source_record(brain: Brain, url: str, sid: str, folder: str, label, branch,
 
 def _add_flat(brain: Brain, url: str, *, sid, folder, label, branch, wiki_urls, path, docs_first,
               exclude, dry_run, node, mirror, place=None) -> str:
-    """`brain add` in a flat brain: pages go into vault/brain/, files into vault/files/,
+    """`brain add` in a flat brain: pages go into vault/brain/, files into vault/raw/,
     with the nodes the source's `node` gives them (or none: loose pages are fine).
     `folder` only names the source (its pages' place before they were flattened)."""
     from brain import flat

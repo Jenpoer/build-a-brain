@@ -121,7 +121,7 @@ brain build my-brain.yml
 ```
 
 This creates the folder `my-brain`, imports every source's pages into `vault/brain/`
-(attachments into `vault/files/`) with the nodes your rules give them, writes a page for
+(every other file into `vault/raw/`) with the nodes your rules give them, writes a page for
 each head node, the home page and the contents page, and pushes to
 `https://gitlab.example.com/my-group/my-brain.git`. GitLab
 creates the project on that first push (where your GitLab allows it), using the sign-in
@@ -262,7 +262,7 @@ Where cron has no other way to sign in to GitLab, use the brain's SSH address
 | Add a head node | Add it under `head_nodes:` in `brain.yml` (or `brain build --configure --head-node "name: description"`), then `brain update` |
 | Rename a page | `brain move <page> <new name>`, then `brain sync`. Links, connections and the page's updates from its source follow it |
 | Keep a note to yourself | Give it `private: true`: it stays on your computer, linked to the brain; `brain share <note>` publishes it |
-| Harvest a PDF, spreadsheet or slides | Drop it in `vault/sources/`, then `brain update`: it is listed under "Files to harvest" in `knowledge/tasks.md` for your AI assistant (or you) |
+| Harvest a PDF, spreadsheet or slides | Drop it in `vault/raw/`, then `brain update`: until a page uses it, it is listed under "Files to harvest" in `knowledge/tasks.md`, for your AI assistant (or you) to write a note page that summarises it |
 | Get everyone else's changes | `brain sync` |
 | Join a brain someone else made | `git clone <its git URL>`, `cd` into it, `brain sync` from then on |
 | See what is waiting | `brain status` |
@@ -285,14 +285,21 @@ vault/
   brain/            every page: what people write, what sources bring in, the node pages
     index.md        the Brain page
     <head node>.md  one page per head node in brain.yml
-  files/            attachments (images, PDFs, scripts)
+  raw/              every file that is not a page: attachments pages use (images, plots,
+                    scripts) and material to harvest (PDF, Excel, slides)
   contents/         a directory of the brain (its list is written by brain update)
   database/         the Database page and AiiDA results
-  sources/          files to harvest (PDF, Excel, slides): each gets a note
   private/          your private notes: this computer only, never committed or published
 AGENTS.md           instructions for any AI assistant (CLAUDE.md etc. only point to it)
 knowledge/tasks.md  what needs judgement, written by brain update (not committed)
 ```
+
+**`vault/raw/` holds every file that is not a page.** Attachments that pages show or link
+to (images, plots, scripts), and material dropped in to be harvested (a paper, a
+spreadsheet of results, slides). A document no page uses yet is listed under "Files to
+harvest" in `knowledge/tasks.md`: an AI assistant (or you) writes a note page for it,
+with `harvested_from: raw/<file>`, a summary and key values, in the node it belongs to.
+Other files no page uses are listed under "Files no page uses".
 
 **Nodes are pages, and a page joins them in its front matter.** A page can be in several
 nodes, and nothing ever has to move. Three pages, from the top down:
@@ -459,7 +466,7 @@ nodes (one folder per source). `brain undo` puts everything back at any step.
    brain flatten
    ```
 
-   Every page moves into `vault/brain/` and every attachment into `vault/files/`; links,
+   Every page moves into `vault/brain/` and every other file (attachments, and `vault/sources/`) into `vault/raw/`; links,
    `brain.lock` (so `brain update` keeps refreshing pages from their source) and
    `knowledge/relationships.json` follow. Folders under `vault/nodes/` become nodes, with
    the pages in them as members; the rules above give the other pages their nodes; pages
@@ -509,7 +516,7 @@ brain build my-brain \
 |---|---|---|
 | `<name>` | `name:` | Repository and folder name |
 | `--title` | `title:` | Name shown on the site (default: the name) |
-| `--repo` | `sources:` | A wiki or repository: its pages go into `vault/brain/`, its attachments into `vault/files/` |
+| `--repo` | `sources:` | A wiki or repository: its pages go into `vault/brain/`, every other file into `vault/raw/` |
 | `--application` | `applications:` | Docs of software the team uses, under `applications/<name>/`: the repository's `docs/` folder if it has one (its README becomes the application's page), else all of it. `path:` picks another folder; `path: .` takes all of it |
 | `--source` | `sources:` | A local folder or file. On the command line a file goes under `files/<name>/` |
 | `--database aiida:<profile> --share <group>` | `connections:` | An AiiDA profile for the Datasets page (where AiiDA is installed) |
@@ -549,8 +556,8 @@ brain sync
 | Command | What it does |
 |---|---|
 | `brain build <recipe or name> ...` | Makes a new brain in a new repository in one step. `--head-node "name: description"` (repeatable, or `head_nodes:` in the recipe; asked for if none) organises it by head nodes |
-| `brain build --configure [--head-node "name: description"]...` | For an existing brain: adds head nodes (asks for them if none are given; Enter keeps the ones in `brain.yml`) and creates what they need: their pages, the contents page, `vault/sources/` and `AGENTS.md` with pointer files for Claude, Copilot and Gemini. Never removes a head node or overwrites a page |
-| `brain flatten [--dry-run]` | Turns a brain organised by folders (`vault/nodes/...`) into a flat one: every page into `vault/brain/`, attachments into `vault/files/`, folders into nodes, the pages in them their members. Links, `brain.lock`, `place` rules and connections follow. Undo with `brain undo` |
+| `brain build --configure [--head-node "name: description"]...` | For an existing brain: adds head nodes (asks for them if none are given; Enter keeps the ones in `brain.yml`) and creates what they need: their pages, the contents page, `vault/raw/` and `AGENTS.md` with pointer files for Claude, Copilot and Gemini. Never removes a head node or overwrites a page |
+| `brain flatten [--dry-run]` | Turns a brain organised by folders (`vault/nodes/...`) into a flat one: every page into `vault/brain/`, every other file into `vault/raw/`, folders into nodes, the pages in them their members. Links, `brain.lock`, `place` rules and connections follow. Undo with `brain undo` |
 | `brain share <note>` | Makes a private note (`vault/private/`) a normal page in `vault/brain/`; the next `brain sync` publishes it |
 | `brain config [<key> <value>]` | Your settings: `gitlab`, `group`, `pages` (Pages domain), and an optional CI `runner_tag` |
 | `brain init <folder>` | Creates an empty brain: `brain.yml`, `vault/` with a home page and a Datasets page, Obsidian settings, a first commit |
@@ -592,7 +599,7 @@ moved by hand (in Obsidian), a page keeps its `source` and `source_path` front m
 are now.
 
 In a flat brain, a page new in the source goes into `vault/brain/` (a file into
-`vault/files/`), and gets its nodes, in this order:
+`vault/raw/`), and gets its nodes, in this order:
 
 1. from a rule in the source's `place` setting in `brain.yml`, e.g.
    `place: {"Troubleshooting/": software/troubleshooting}` (a folder, a page name or a `*`
