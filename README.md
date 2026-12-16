@@ -12,6 +12,8 @@ edited there. `brain update` brings in what is new in a source without overwriti
 edits, and `brain sync` shares the brain between team members.
 
 - [Walkthrough: from nothing to a published brain](#walkthrough-from-nothing-to-a-published-brain)
+- [A flat brain](#a-flat-brain): pages, nodes and private notes, with examples
+- [Turning an existing brain into a flat brain](#turning-an-existing-brain-into-a-flat-brain)
 - [When something goes wrong](#when-something-goes-wrong)
 - [Reference](#reference): recipes, commands, publishing by hand, AiiDA, files
 
@@ -416,26 +418,61 @@ knowledge/tasks.md  what needs judgement, written by brain update (not committed
 ```
 
 **Nodes are pages, and a page joins them in its front matter.** A page can be in several
-nodes, and nothing ever has to move:
+nodes, and nothing ever has to move. Three pages, from the top down:
 
-```yaml
----
-title: Magnetic anisotropy of L1₀ FePt
-nodes: [FePt, theory]        # set by people or an AI assistant
-suggested_nodes: [workflows] # added by brain update: move it to `nodes` to confirm, delete it to reject
----
-```
+`vault/brain/materials.md`, a **head node**. `brain` writes it from `head_nodes:` in
+`brain.yml`; add text if you like:
 
-The head nodes are listed in `brain.yml` (`head_nodes:`, with a description of what
-belongs in each). Any other page with `node: true` is a node below them:
-
-```yaml
+```markdown
 ---
-title: Density functional theory
+title: Materials
 node: true
-part_of: [theory, workflows]   # it can sit under several nodes
 ---
+
+Materials we study, one node each, with their results.
 ```
+
+`vault/brain/FePt.md`, a **node below it**, written by a person (or by an AI assistant
+when it makes a "Possible node" a node):
+
+```markdown
+---
+title: FePt
+node: true                  # this page is a node
+part_of: [materials]        # it sits under Materials
+description: L1₀ FePt for heat-assisted magnetic recording: bulk properties, MAE, defects, interfaces
+---
+
+FePt research: recorded bulk calculations, magnetic properties, defects and interfaces.
+Start with [Convergence benchmarks](brain/Convergence-testing.md).
+```
+
+`brain update` adds its page list at the bottom (the nodes below it, then its pages, then
+suggestions), between `<!-- brain:pages start -->` and `<!-- brain:pages end -->`; never
+edit that part.
+
+`vault/brain/notes.md`, an **ordinary page** in that node:
+
+```markdown
+---
+title: MAE notes, December runs
+nodes: [FePt]               # in FePt, and so under Materials
+---
+
+Denser k-point mesh near the converged value changed the MAE by less than 0.01 meV/f.u.
+See [MAE convergence and results](brain/Calculating-MAE.md).
+```
+
+Variations:
+
+| You want | Front matter |
+|---|---|
+| A page in several nodes | `nodes: [FePt, theory]` |
+| A node under several nodes (e.g. DFT, under theory and workflows) | `node: true` and `part_of: [theory, workflows]` |
+| A page in no node yet | leave `nodes:` out: it still shows in the brain, and `brain update` may add `suggested_nodes: [FePt]` |
+| Confirm a suggestion | move it from `suggested_nodes:` to `nodes:` |
+| Reject a suggestion | delete it from `suggested_nodes:`: it is not suggested again |
+| Keep a page to yourself | `private: true` (see below) |
 
 **Pages in no node are normal.** They appear in the brain, with no lines, until they
 connect to something. `brain update`:
@@ -456,17 +493,94 @@ pages, suggested nodes) are dashed; links, reviewed connections
 (`knowledge/relationships.json`) and confirmed nodes are solid. `graph: {links: false}`
 in `brain.yml` draws only reviewed connections and nodes.
 
-**Private notes.** Give a page `private: true` and `brain update` (or `brain sync`) moves it
-to `vault/private/`, which git ignores. It shows in your own brain (`brain site --serve`),
-with its connections, and nowhere else: shared pages never list it, and the published
-site never has it. `brain share <note>` makes it a normal page. Private notes are only on
-that computer.
+**Private notes.** Give any page you write `private: true`:
 
-**Converting a brain organised by folders:** `brain flatten` (try `--dry-run` first).
-`vault/nodes/<head node>/` becomes the head node's page, each folder below it a node,
-and the pages in them its members; pages outside `vault/nodes/` become pages in no node.
-Two pages with the same name get the name of their folder added
-(`Defects-FePt.md`). `brain undo` puts everything back.
+```markdown
+---
+title: My notes on the next MAE runs
+private: true
+nodes: [FePt]
+---
+```
+
+The next `brain update` or `brain sync` moves it to `vault/private/`, which git ignores:
+it is never committed, pushed or published. In your own brain (`brain site --serve`) it
+shows with its links and nodes, drawn with a dashed ring; nobody else sees it, and shared
+pages never list it. When it is ready, `brain share <note name>` makes it a normal page,
+and the next `brain sync` publishes it. Private notes live on that computer only.
+
+### Turning an existing brain into a flat brain
+
+For a brain made before flat brains: by folders (`vault/nodes/<name>/`), or before head
+nodes (one folder per source). `brain undo` puts everything back at any step.
+
+1. Update build-a-brain and get the brain up to date:
+
+   ```bash
+   pip install -U "build-a-brain @ git+https://github.com/sabrine-28/build-a-brain.git"
+   cd my-brain
+   brain sync
+   ```
+
+2. Describe the brain in `brain.yml`: its head nodes, and (optional) where each source's
+   pages go. Keep each source's `id`, `url` and `folder` as they are:
+
+   ```yaml
+   head_nodes:                  # your top-level nodes, and what belongs in each
+     - name: materials
+       description: Materials we study, one node each, with their results
+     - name: theory
+       description: General theory not tied to one material
+     - name: workflows
+       description: How we run calculations, from the basic tutorial on
+     - name: software
+       description: Installing the codes we use
+     - name: infrastructure
+       description: HPC systems and how the software is set up on them
+
+   sources:
+     - id: my-project-wiki      # already there: keep id, url, folder, label
+       url: https://gitlab.example.com/my-group/my-project.wiki.git
+       folder: my-project
+       label: My project wiki
+       node: workflows          # optional: pages no rule below matches go here
+       place:                   # optional: wiki folder or page -> node
+         "FePt/": materials/FePt          # a node FePt under materials (created for you)
+         "Ferroelectrics/": materials/Ferroelectrics
+         "Theory/": theory
+         "Installation/": software
+         "HPCs/": infrastructure
+     - id: my-tool              # a repository's docs, all in one node
+       url: https://github.com/me/my-tool.git
+       folder: applications/my-tool
+       node: software
+       mirror: true             # nobody edits it here: always follow the source
+   ```
+
+   `node:` and `place:` are optional. Without them, imported pages start in no node:
+   `brain update` suggests a node for each (`suggested_nodes`), and an AI assistant or you
+   confirm them. They only save that work where you already know where a whole wiki
+   folder belongs.
+
+3. See what will change, then flatten:
+
+   ```bash
+   brain flatten --dry-run
+   brain flatten
+   ```
+
+   Every page moves into `vault/brain/` and every attachment into `vault/files/`; links,
+   `brain.lock` (so `brain update` keeps refreshing pages from their source) and
+   `knowledge/relationships.json` follow. Folders under `vault/nodes/` become nodes, with
+   the pages in them as members; the rules above give the other pages their nodes; pages
+   with neither are in no node. Two pages with the same name get their folder's name added
+   (`Defects-FePt.md`).
+
+4. Look at it (`brain site --serve`), then ask your AI assistant to "update the brain": it
+   puts pages in no node into nodes and makes the "Possible nodes" in `knowledge/tasks.md`
+   nodes where they are one topic.
+
+5. Share it: `brain sync`.
 
 ### Head nodes in a brain organised by folders
 
