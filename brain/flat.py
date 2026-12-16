@@ -1,0 +1,969 @@
+"""A flat brain: every page in one folder; structure comes from nodes and connections.
+
+    vault/
+      index.md          home page (the graph)
+      brain/            every page, flat: what people write, what sources bring in, and
+                        the node pages
+        index.md        the Brain page: the head nodes
+        <head node>.md  one page per head node in brain.yml
+      files/            attachments (images, PDFs, scripts), flat
+      contents/         the contents page (`paths.contents` in brain.yml)
+      database/         the Database page and AiiDA results (`paths.database`)
+      sources/          files to harvest (PDF, spreadsheets, slides)
+      private/          private notes: on this computer only, never committed or published
+
+Nothing has to be filed. A page belongs to nodes through its front matter, never through
+where it is stored, and can belong to several:
+
+    nodes: [FePt, workflows]     # set by people or an AI assistant
+    suggested_nodes: [theory]    # added by `brain update`: move it to `nodes` to confirm,
+                                 # delete it to reject (it is not suggested again)
+
+A node is a page. The head nodes are the ones in brain.yml (`vault/brain/<name>.md`); any
+other page with `node: true` is a node below them, sitting under one or more nodes with
+`part_of: [materials]`. People define the head nodes; nodes below them can be written by
+hand, but mostly form as the brain grows: `brain update` lists groups of connected pages
+that could become a node. A page in no node is normal: it appears in the brain with no
+edges until it connects to something.
+
+A page with `private: true` is moved to vault/private/, which git ignores: it shows in
+this computer's brain (`brain site --serve`), linked to the rest, and nowhere else.
+`brain share <note>` makes it a normal page, published by the next `brain sync`.
+
+`brain flatten` converts a brain organised by folders (vault/nodes/<name>/...): folders
+become nodes, the pages in them their members, and every link follows.
+"""
+
+from __future__ import annotations
+
+import json
+import posixpath
+import re
+from collections import Counter, defaultdict
+
+from brain import relevance
+from brain.links import find_targets, is_external, split_anchor
+from brain.pages import GENERATED_RE, set_block, set_front, split_front_matter
+from brain.project import Brain, BrainError
+
+BRAIN, FILES, PRIVATE = "brain", "files", "private"
+BRAIN_PAGE = f"{BRAIN}/index.md"
+ATTACH_DIRS = {"files", "images", "image", "img", "uploads", "assets", "attachments", "figures"}
+SUGGEST_MIN = 0.18    # a page is suggested for a node only above this similarity
+CLUSTER_MIN = 0.25    # two pages are strongly connected above this similarity (or by a link)
+CLUSTER_SIZE = 4      # smallest group of pages proposed as a possible node
+RELATIONSHIPS = "knowledge/relationships.json"
+
+
+def is_flat(brain: Brain) -> bool:
+    return brain.config.get("layout") == "flat"
+
+
+def as_list(value) -> list[str]:
+    if value in (None, "", []):
+        return []
+    if isinstance(value, (list, tuple)):
+        return [str(v) for v in value if str(v).strip()]
+    return [str(value)]
+
+
+def stem(rel: str) -> str:
+    return posixpath.basename(rel)[:-3] if rel.endswith(".md") else posixpath.basename(rel)
+
+
+def node_path(name: str) -> str:
+    return f"{BRAIN}/{name}.md"
+
+
+# ------------------------------------------------------------------ names
+
+
+class Names:
+    """Unique paths in the flat folders. Names are compared without case, because the
+    brain is used on Windows and macOS too."""
+
+    def __init__(self, taken=()):
+        self.taken = {t.lower() for t in taken}
+
+    def reserve(self, path: str) -> None:
+        self.taken.add(path.lower())
+
+    def free(self, path: str) -> bool:
+        return path.lower() not in self.taken
+
+    def claim(self, folder: str, name: str, ext: str, hints: list[str]) -> str:
+        name = name.strip() or "page"
+        cands = [name] + [f"{name}-{h}" for h in hints if h and h.lower() != name.lower()]
+        for cand in cands:
+            path = f"{folder}/{cand}{ext}"
+            if self.free(path):
+                self.reserve(path)
+                return path
+        i = 2
+        while not self.free(f"{folder}/{name}-{i}{ext}"):
+            i += 1
+        path = f"{folder}/{name}-{i}{ext}"
+        self.reserve(path)
+        return path
+
+    def page(self, rel: str) -> str:
+        """vault/brain/<name>.md for a page now at `rel` (or planned there by an import):
+        its own name, a folder page (index.md) its folder's name; on a clash the name of
+        the folder above it is added."""
+        parts = rel.split("/")
+        name = parts[-1][:-3] if parts[-1].lower().endswith(".md") else parts[-1]
+        folders = [p for p in parts[:-1] if p not in ("nodes", BRAIN)]
+        if name.lower() == "index":
+            name = folders.pop() if folders else "home"
+        return self.claim(BRAIN, name, ".md", list(reversed(folders)))
+
+    def file(self, rel: str) -> str:
+        """vault/files/<name> for an attachment; on a clash the folder above it is added
+        in front (image.png -> FePt-image.png)."""
+        parts = rel.split("/")
+        base, ext = posixpath.splitext(parts[-1])
+        folders = [p for p in reversed(parts[:-1]) if p.lower() not in ATTACH_DIRS and p != "nodes"]
+        for hint in [""] + folders:
+            path = f"{FILES}/{hint + '-' if hint else ''}{base}{ext}"
+            if self.free(path):
+                self.reserve(path)
+                return path
+        return self.claim(FILES, base, ext, [])
+
+
+# ------------------------------------------------------------------ reading the brain
+
+
+def _read(brain: Brain, rel: str) -> str:
+    return (brain.vault / rel).read_text(encoding="utf-8", errors="replace")
+
+
+def _pages(brain: Brain, *, private: bool = True) -> dict[str, str]:
+    out = {}
+    for folder in (BRAIN, PRIVATE) if private else (BRAIN,):
+        base = brain.vault / folder
+        if base.is_dir():
+            for p in sorted(base.rglob("*.md")):
+                rel = p.relative_to(brain.vault).as_posix()
+                if not any(part.startswith(".") for part in rel.split("/")):
+                    out[rel] = p.read_text(encoding="utf-8", errors="replace")
+    return out
+
+
+def _title(rel: str, text: str) -> str:
+    front, _ = split_front_matter(text)
+    return str(front.get("title") or stem(rel).replace("-", " "))
+
+
+def nodes_of(brain: Brain, fronts: dict[str, dict], titles: dict[str, str]) -> dict[str, dict]:
+    """name -> {path, title, description, part_of, head} for every node: the head nodes in
+    brain.yml, then pages with `node: true` (named by their file name)."""
+    from brain import structure
+    out = {}
+    for n in structure.head_nodes(brain):
+        path = node_path(n["name"])
+        out[n["name"]] = {"path": path, "title": titles.get(path) or n["title"],
+                          "description": n["description"], "part_of": [], "head": True}
+    for path, front in fronts.items():
+        if front.get("node") is True and path.startswith(BRAIN + "/") and stem(path) not in out:
+            out[stem(path)] = {"path": path, "title": titles[path],
+                               "description": str(front.get("description") or ""),
+                               "part_of": [p for p in as_list(front.get("part_of")) if p != stem(path)],
+                               "head": False}
+    return out
+
+
+def heads_of(name: str, nodes: dict[str, dict]) -> list[str]:
+    """The head nodes a node sits under (itself, for a head node)."""
+    seen, todo, out = set(), [name], []
+    while todo:
+        n = todo.pop(0)
+        if n in seen or n not in nodes:
+            continue
+        seen.add(n)
+        if nodes[n]["head"]:
+            out.append(n)
+        todo += nodes[n]["part_of"]
+    return out
+
+
+def _lower_ancestry(name: str, nodes: dict[str, dict]) -> set[str]:
+    """A node and the nodes it sits under, head nodes left out."""
+    seen, todo = set(), [name]
+    while todo:
+        n = todo.pop()
+        if n in seen or n not in nodes or nodes[n]["head"]:
+            continue
+        seen.add(n)
+        todo += nodes[n]["part_of"]
+    return seen
+
+
+def _is_navigation(front: dict) -> bool:
+    return front.get("knowledge_role") == "navigation"
+
+
+# ------------------------------------------------------------------ flatten
+
+
+def flatten(brain: Brain, *, dry_run: bool = False) -> list[str]:
+    """Convert a brain organised by folders into a flat one (see the module docstring)."""
+    from brain import moves, structure
+    if is_flat(brain):
+        raise BrainError("this brain is already flat")
+    heads = structure.head_nodes(brain)
+    if not heads:
+        raise BrainError("give the brain its head nodes first: `brain build --configure "
+                         "--head-node \"name: what belongs there\"`")
+    head_names = {n["name"] for n in heads}
+    keep_tops = {structure.contents_dir(brain), structure.database_dir(brain), structure.SOURCES, PRIVATE}
+    files = sorted(moves._files(brain))
+    movable = [f for f in files if f != "index.md" and f.split("/", 1)[0] not in keep_tops]
+    if any(f.split("/", 1)[0] in (BRAIN, FILES) for f in movable):
+        raise BrainError(f"vault/{BRAIN}/ or vault/{FILES}/ already exists: move it aside first")
+
+    names = Names(files)
+    names.reserve(BRAIN_PAGE)
+    for n in heads:
+        names.reserve(node_path(n["name"]))
+
+    # Folders that hold pages become nodes: nodes/<head> is the head node, folders below it
+    # nodes below it. Pages outside vault/nodes/ (inbox/, a source's own folder) were not
+    # placed yet: they become loose pages, in no node.
+    md_dirs = set()
+    for f in movable:
+        if f.endswith(".md"):
+            d = posixpath.dirname(f)
+            while d:
+                md_dirs.add(d)
+                d = posixpath.dirname(d)
+    folder_node: dict[str, str] = {}      # folder -> node name
+    node_front: dict[str, dict] = {}      # node page path -> keys
+    created: dict[str, str] = {}          # node page path -> title, for nodes without a page
+    mapping: dict[str, str] = {}
+    for d in sorted(md_dirs, key=lambda d: (d.count("/"), d.lower())):
+        parts = d.split("/")
+        if parts[0] != structure.NODES or len(parts) == 1 or any(p.lower() in ATTACH_DIRS for p in parts):
+            continue
+        if len(parts) == 2:
+            if parts[1] in head_names:
+                folder_node[d] = parts[1]
+                path = node_path(parts[1])
+                node_front[path] = {"node": True}
+                if f"{d}/index.md" in files:
+                    mapping[f"{d}/index.md"] = path
+                else:
+                    created[path] = next(n["title"] for n in heads if n["name"] == parts[1])
+                continue
+        parent = folder_node.get(posixpath.dirname(d))
+        path = names.page(f"{d}/index.md")
+        name = stem(path)
+        folder_node[d] = name
+        node_front[path] = {"node": True, "part_of": [parent] if parent else None}
+        if f"{d}/index.md" in files:
+            mapping[f"{d}/index.md"] = path
+        else:
+            created[path] = parts[-1].replace("-", " ").replace("_", " ")
+    if "nodes/index.md" in files:
+        mapping["nodes/index.md"] = BRAIN_PAGE
+
+    member: dict[str, list[str]] = {}
+    for f in movable:
+        if f in mapping:
+            continue
+        if not f.endswith(".md"):
+            mapping[f] = names.file(f)
+            continue
+        dest = names.page(f)
+        mapping[f] = dest
+        d = posixpath.dirname(f)
+        while d and d not in folder_node:
+            d = posixpath.dirname(d)
+        if d:
+            member[dest] = [folder_node[d]]
+
+    pages = sum(n.endswith(".md") for n in mapping.values())
+    summary = [f"{pages} pages and {len(mapping) - pages} files {'would move' if dry_run else 'moved'} "
+               f"into vault/{BRAIN}/ and vault/{FILES}/; {len(node_front)} nodes "
+               f"({len(heads)} head nodes, {len(node_front) - len(heads)} below them)"]
+    if dry_run:
+        renamed = [f"  {o} -> {n}" for o, n in mapping.items()
+                   if n.endswith(".md") and n != BRAIN_PAGE and stem(n) != (stem(o) if stem(o) != "index" else
+                                                         posixpath.basename(posixpath.dirname(o)))]
+        if renamed:
+            summary.append(f"{len(renamed)} pages get a longer name, because another page has theirs:")
+            summary += renamed[:40] + ([f"  ... {len(renamed) - 40} more"] if len(renamed) > 40 else [])
+        return summary + ["(dry run, nothing changed)"]
+
+    out = summary + moves.apply_moves(brain, mapping)
+    for path, title in created.items():
+        (brain.vault / path).parent.mkdir(parents=True, exist_ok=True)
+        (brain.vault / path).write_text(f"---\ntitle: {json.dumps(title)}\n---\n", encoding="utf-8", newline="\n")
+    for path, keys in {**{p: {"nodes": m} for p, m in member.items()}, **node_front}.items():
+        text = _read(brain, path)
+        new = set_front(text, **keys)
+        if new != text:
+            (brain.vault / path).write_text(new, encoding="utf-8", newline="\n")
+
+    # brain.yml: flat, and `place` rules name nodes instead of folders.
+    by_folder = {d: n for d, n in folder_node.items()}
+    for source in brain.config.get("sources") or []:
+        rules = source.get("place") or {}
+        for pattern, to in list(rules.items()):
+            target = str(to).strip("/")
+            rules[pattern] = by_folder.get(target) or target.split("/")[-1]
+    brain.config["layout"] = "flat"
+    structure._order_config(brain)
+    brain.save_config()
+    _ignore(brain, f"vault/{PRIVATE}/", "Private notes: on this computer only (`brain share` publishes one)")
+    agents = brain.root / "AGENTS.md"
+    if agents.is_file() and agents.read_text(encoding="utf-8") == structure.AGENTS:
+        agents.write_text(AGENTS, encoding="utf-8", newline="\n")
+        out.append("AGENTS.md rewritten for the flat brain")
+    elif agents.is_file():
+        out.append("AGENTS.md is the brain's own: update it for the flat brain (see build-a-brain's README)")
+    leftover = [d for d in sorted({f.split("/", 1)[0] for f in movable}) if (brain.vault / d).exists()]
+    for d in leftover:
+        _remove_empty(brain.vault / d)
+    out.append("brain.yml: layout: flat")
+    return out
+
+
+def _remove_empty(path) -> None:
+    if not path.is_dir():
+        return
+    for child in path.iterdir():
+        _remove_empty(child)
+    if not any(path.iterdir()):
+        path.rmdir()
+
+
+def _ignore(brain: Brain, rel: str, why: str) -> None:
+    path = brain.root / ".gitignore"
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    if rel not in text.split():
+        path.write_text(text.rstrip("\n") + f"\n# {why}\n{rel}\n", encoding="utf-8", newline="\n")
+
+
+# ------------------------------------------------------------------ importing
+
+
+def rule_nodes(source: dict, origin: str) -> list[str]:
+    """The nodes a source's `place` rules give a page from `origin`: rule values are node
+    names (a path, as in folder brains, counts by its last part)."""
+    from brain.moves import _matches
+    for pattern, to in (source.get("place") or {}).items():
+        if _matches(str(pattern), origin):
+            return [str(t).strip("/").split("/")[-1] for t in as_list(to)]
+    return []
+
+
+def place_new(brain: Brain, source: dict, planned: str, origin: str, files: dict[str, dict],
+              names: Names) -> tuple[str, str, list[str]]:
+    """Where a page or file new in a source goes in a flat brain, why, and its nodes: a
+    `place` rule, else the nodes of the pages beside it in the source, else the source's
+    `node`, else none (a loose page, which is fine)."""
+    if not planned.endswith(".md"):
+        return names.file(planned), "file", []
+    dest = names.page(planned)
+    nodes = rule_nodes(source, origin)
+    if nodes:
+        return dest, "rule", nodes
+    odir = posixpath.dirname(origin)
+    sibling = set()
+    for rel, record in files.items():
+        frm = record.get("from", "")
+        if rel.endswith(".md") and posixpath.dirname(frm) == odir and (brain.vault / rel).exists():
+            front, _ = split_front_matter(_read(brain, rel))
+            sibling.add(tuple(as_list(front.get("nodes"))))
+    if len(sibling) == 1 and next(iter(sibling)):
+        return dest, "next to the pages beside it", list(next(iter(sibling)))
+    if source.get("node"):
+        return dest, "the source's node", [str(source["node"])]
+    return dest, "loose", []
+
+
+def with_nodes(data: bytes, nodes: list[str]) -> bytes:
+    if not nodes:
+        return data
+    return set_front(data.decode("utf-8", errors="replace"), nodes=list(nodes)).encode("utf-8")
+
+
+# ------------------------------------------------------------------ private notes
+
+
+def secure_private(brain: Brain) -> list[str]:
+    """Pages marked `private: true` outside vault/private/ are moved into it (git ignores
+    it), so they are never committed. Run by `brain update` and `brain sync`."""
+    from brain import moves
+    if not brain.vault.is_dir():
+        return []
+    _ignore(brain, f"vault/{PRIVATE}/", "Private notes: on this computer only (`brain share` publishes one)")
+    names = Names(moves._files(brain))
+    mapping = {}
+    for p in sorted(brain.vault.rglob("*.md")):
+        rel = p.relative_to(brain.vault).as_posix()
+        if rel.startswith(PRIVATE + "/") or any(part.startswith(".") for part in rel.split("/")):
+            continue
+        front, _ = split_front_matter(p.read_text(encoding="utf-8", errors="replace"))
+        if front.get("private") is True:
+            mapping[rel] = names.claim(PRIVATE, stem(rel), ".md", [])
+    if not mapping:
+        return []
+    moves.apply_moves(brain, mapping)
+    return [f"{len(mapping)} private notes moved to vault/{PRIVATE}/ (never committed): "
+            + ", ".join(stem(n) for n in mapping.values())]
+
+
+def share(brain: Brain, note: str, *, dry_run: bool = False) -> list[str]:
+    """Make a private note a normal page: `private: true` is removed and it moves to
+    vault/brain/, where the next `brain sync` publishes it."""
+    from brain import moves
+    cands = [note, f"{PRIVATE}/{note}", f"{PRIVATE}/{note}.md", note.removeprefix("vault/")]
+    rel = next((c for c in cands if c.startswith(PRIVATE + "/") and (brain.vault / c).is_file()), None)
+    if rel is None:
+        raise BrainError(f"no private note `{note}` in vault/{PRIVATE}/")
+    dest = Names(moves._files(brain)).claim(BRAIN, stem(rel), ".md", ["shared"])
+    if dry_run:
+        return [f"vault/{rel} -> vault/{dest} (dry run)"]
+    text = _read(brain, rel)
+    (brain.vault / rel).write_text(set_front(text, private=None), encoding="utf-8", newline="\n")
+    out = [f"vault/{rel} -> vault/{dest}: shared; `brain sync` publishes it"]
+    return out + moves.apply_moves(brain, {rel: dest})
+
+
+# ------------------------------------------------------------------ brain update
+
+
+def ensure_pages(brain: Brain) -> list[str]:
+    """What a flat brain needs: the Brain page, a page per head node, the contents page,
+    vault/sources/, AGENTS.md and the files pointing AI assistants to it."""
+    from brain import structure
+    out = []
+
+    def write(rel: str, text: str) -> None:
+        path = brain.vault / rel
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8", newline="\n")
+            out.append(f"vault/{rel} written")
+    write(BRAIN_PAGE, structure.BRAIN_PAGE)
+    for n in structure.head_nodes(brain):
+        write(node_path(n["name"]), set_front(f"{n['description']}\n", title=n["title"], node=True))
+        path = brain.vault / node_path(n["name"])
+        front, _ = split_front_matter(path.read_text(encoding="utf-8"))
+        if front.get("node") is not True:
+            path.write_text(set_front(path.read_text(encoding="utf-8"), node=True), encoding="utf-8", newline="\n")
+    # Nodes named by `place` rules ("Guides/": workflows/guides) get a page, under the node
+    # before them in the path, so a recipe can set out nodes below the head nodes.
+    heads = {n["name"] for n in structure.head_nodes(brain)}
+    for source in brain.sources():
+        for to in (source.get("place") or {}).values():
+            for target in as_list(to):
+                chain = [p for p in str(target).strip("/").split("/") if p and p != structure.NODES]
+                for parent, name in zip([None] + chain[:-1], chain):
+                    if name in heads or (brain.vault / node_path(name)).exists():
+                        continue
+                    write(node_path(name), set_front("", title=name, node=True,
+                                                     part_of=[parent] if parent else None))
+    write(f"{structure.contents_dir(brain)}/index.md", structure.GUIDE_PAGE)
+    keep = brain.vault / structure.SOURCES / ".gitkeep"
+    if not keep.exists():
+        keep.parent.mkdir(parents=True, exist_ok=True)
+        keep.write_text("", encoding="utf-8")
+    agents = brain.root / "AGENTS.md"
+    if agents.is_file() and agents.read_text(encoding="utf-8") == structure.AGENTS:
+        agents.write_text(AGENTS, encoding="utf-8", newline="\n")  # the stock one, for folders
+    for rel, text in agent_files().items():
+        path = brain.root / rel
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8", newline="\n")
+            out.append(f"{rel} written")
+    _ignore(brain, structure.TASKS, "Written by `brain update`")
+    _ignore(brain, f"vault/{PRIVATE}/", "Private notes: on this computer only (`brain share` publishes one)")
+    return out
+
+
+def apply_rules(brain: Brain) -> list[str]:
+    """Imported pages with no nodes get the nodes brain.yml gives them (`place`, `node`),
+    once: a page whose nodes someone changed or removed is not given them again."""
+    done = brain.lock.setdefault("ruled", [])
+    seen = set(done)
+    count = 0
+    for source in brain.sources():
+        if not source.get("place") and not source.get("node"):
+            continue
+        state = (brain.lock.get("sources") or {}).get(source["id"]) or {}
+        for rel, rec in (state.get("files") or {}).items():
+            if not rel.endswith(".md") or rel in seen or not (brain.vault / rel).exists():
+                continue
+            text = _read(brain, rel)
+            front, _ = split_front_matter(text)
+            nodes = rule_nodes(source, rec.get("from", "")) or as_list(source.get("node"))
+            if nodes and not as_list(front.get("nodes")) and not front.get("node"):
+                (brain.vault / rel).write_text(set_front(text, nodes=nodes), encoding="utf-8", newline="\n")
+                count += 1
+            done.append(rel)
+            seen.add(rel)
+    return [f"{count} pages put in nodes by brain.yml (`place`, `node`)"] if count else []
+
+
+def refresh(brain: Brain, *, dry_run: bool = False) -> list[str]:
+    """`brain update` for a flat brain: suggest nodes for loose pages, related pages,
+    each node's page list, the Brain and contents pages, and the task list."""
+    from brain import structure, upstream
+    pre = []
+    if not dry_run:
+        pre += structure.apply_paths(brain)
+        pre += secure_private(brain)
+        pre += ensure_pages(brain)
+        pre += apply_rules(brain)
+    texts = _pages(brain)
+    fronts = {p: split_front_matter(t)[0] for p, t in texts.items()}
+    titles = {p: _title(p, t) for p, t in texts.items()}
+    nodes = nodes_of(brain, fronts, titles)
+    node_paths = {n["path"] for n in nodes.values()}
+    content = {p: t for p, t in texts.items()
+               if p not in node_paths and p != BRAIN_PAGE and not _is_navigation(fronts[p])}
+    private = {p for p in texts if p.startswith(PRIVATE + "/")}
+    index = relevance.build(content, titles)
+
+    members, suggested = defaultdict(list), defaultdict(list)
+    unknown = defaultdict(list)
+    for p in content:
+        for n in as_list(fronts[p].get("nodes")):
+            (members if n in nodes else unknown)[n].append(p)
+        for n in as_list(fronts[p].get("suggested_nodes")):
+            if n in nodes:
+                suggested[n].append(p)
+    for name, info in nodes.items():
+        for parent in info["part_of"]:
+            if parent not in nodes:
+                unknown[parent].append(info["path"])
+    vectors = relevance.node_vectors(
+        index, content, {n: (f"{i['title']} {i['description']}", members[n]) for n, i in nodes.items()})
+
+    writes: dict[str, str] = {}
+    # Suggest a node for pages in none. A suggestion someone removed is not made again.
+    tool = brain.lock.setdefault("suggested", {})
+    rejected = brain.lock.setdefault("rejected", {})
+    new_suggestions = 0
+    for p in sorted(content):
+        front = fronts[p]
+        mine = set(as_list(front.get("nodes"))) | set(as_list(front.get("suggested_nodes")))
+        for n in tool.get(p, []):
+            if n not in mine and n not in rejected.setdefault(p, []):
+                rejected[p].append(n)
+        tool[p] = [n for n in tool.get(p, []) if n in as_list(front.get("suggested_nodes"))]
+        if mine or front.get("node"):
+            continue
+        no = set(rejected.get(p, []))
+        best = [(n, s) for n, s in relevance.best_nodes(index, p, vectors, limit=3) if n not in no]
+        if best and best[0][1] >= SUGGEST_MIN:
+            writes[p] = set_front(texts[p], suggested_nodes=[best[0][0]])
+            tool[p] = [best[0][0]]
+            suggested[best[0][0]].append(p)
+            new_suggestions += 1
+    for d in (tool, rejected):
+        for k in [k for k, v in d.items() if not v]:
+            d.pop(k)
+
+    # Related pages: suggested connections, never shown on a shared page if private.
+    related_count = 0
+    related_of: dict[str, list[str]] = {}
+    shared = set(texts) - private
+    for p in content:
+        text = writes.get(p, texts[p])
+        linked = _links_from(text, set(texts))
+        exclude = linked | (set() if p in private else private)
+        rel = index.related(p, exclude=exclude)
+        related_of[p] = [o for o, _ in rel]
+        body = ""
+        if rel:
+            related_count += 1
+            body = "## Related\n\nSuggested from shared words, not reviewed:\n\n" + "\n".join(
+                f"- {_link(titles[o], o)}" for o, _ in rel)
+        new = set_block(text, "related", body)
+        if new != texts[p]:
+            writes[p] = new
+
+    def tree_count(name: str) -> int:
+        return len(_tree_pages(name, nodes, members, suggested, shared, set()))
+
+    for name, info in nodes.items():
+        path = info["path"]
+        text = writes.get(path, texts.get(path))
+        if text is None:
+            continue
+        listing = _listing(name, nodes, members, suggested, shared, titles, index, vectors, content, tree_count)
+        new = set_block(text, "pages", listing)
+        if new != text:
+            writes[path] = new
+
+    heads = [n for n in nodes.values() if n["head"]]
+    if BRAIN_PAGE in texts:
+        sections = "\n".join(f"- {_link(h['title'], h['path'])}" + (f": {h['description']}" if h["description"] else "")
+                             for h in heads)
+        new = set_block(writes.get(BRAIN_PAGE, texts[BRAIN_PAGE]), "sections", sections)
+        if new != texts[BRAIN_PAGE]:
+            writes[BRAIN_PAGE] = new
+
+    loose = sorted(p for p in content if p in shared and not as_list(fronts[p].get("nodes"))
+                   and p not in {q for v in suggested.values() for q in v})
+    guide = f"{structure.contents_dir(brain)}/index.md"
+    guide_writes = {}
+    if (brain.vault / guide).exists():
+        text = _read(brain, guide)
+        lines = ["## Brain", ""]
+        for h in heads:
+            name = next(n for n, i in nodes.items() if i is h)
+            desc = f": {h['description']}" if h["description"] else ""
+            lines.append(f"- **{_link(h['title'], h['path'])}** ({tree_count(name)} pages){desc}")
+        db = structure.database_dir(brain)
+        if (brain.vault / db / "index.md").exists():
+            lines += ["", "## Database", "", f"- {_link(structure._db_title(brain), db + '/index.md')}: results "
+                      "from the databases this brain is connected to"]
+        if loose:
+            lines += ["", "## In no node yet", "",
+                      f"{len(loose)} pages are not in a node yet. They are in the brain all the same, and "
+                      "join nodes as they connect to other pages."]
+        new = set_block(text, "directory", "\n".join(lines))
+        if new != text:
+            guide_writes[guide] = new
+
+    limit = int(brain.config.get("task_limit") or structure.TASK_LIMIT)
+    tasks = {
+        "possible nodes": _possible_nodes(content, fronts, titles, index, nodes, shared, texts)[:limit],
+        "to harvest": _to_harvest(brain, content, fronts)[:limit],
+        "unknown nodes": [f"- `{n}`, used by {', '.join(f'`{p}`' for p in sorted(ps)[:5])}"
+                          for n, ps in sorted(unknown.items())],
+        "deleted upstream": upstream.describe_gone(brain)[:limit],
+        "unused files": [f"- `{f}`" for f in _unused_files(brain)][:limit],
+    }
+    counts = {k: len(v) for k, v in tasks.items()}
+    if not dry_run:
+        for p, text in {**writes, **guide_writes}.items():
+            (brain.vault / p).write_text(text, encoding="utf-8", newline="\n")
+        brain.save_lock()
+        path = brain.root / structure.TASKS
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(_tasks_page(tasks), encoding="utf-8", newline="\n")
+    would = "would be " if dry_run else ""
+    summary = (f"nodes: {len(heads)} head nodes, {len(nodes) - len(heads)} below them; "
+               f"{len(loose)} pages in no node yet; {new_suggestions} nodes {would}suggested; "
+               f"related pages on {related_count} pages; {len(writes) + len(guide_writes)} pages {would}updated"
+               + (f"; {len(private)} private notes (this computer only)" if private else ""))
+    todo = ", ".join(f"{v} {k}" for k, v in counts.items() if v)
+    return pre + [summary, (f"tasks in {structure.TASKS}: {todo}" if todo else "no tasks waiting")
+                  + (" (dry run)" if dry_run else "")]
+
+
+def _tree_pages(name, nodes, members, suggested, shared, seen) -> set[str]:
+    if name in seen:
+        return set()
+    seen.add(name)
+    own = {p for p in members[name] + suggested[name] if p in shared}
+    for child, info in nodes.items():
+        if name in info["part_of"]:
+            own |= _tree_pages(child, nodes, members, suggested, shared, seen)
+    return own
+
+
+def _link(title: str, path: str) -> str:
+    dest = f"<{path}>" if re.search(r"[\s()<>]", path) else path
+    return f"[{title}]({dest})"
+
+
+def _links_from(text: str, pages: set[str]) -> set[str]:
+    out = set()
+    for t in find_targets(GENERATED_RE.sub("\n", text)):
+        if is_external(t.dest) or t.dest.startswith("#"):
+            continue
+        path = split_anchor(t.dest)[0].strip().lstrip("/")
+        for cand in (path, path + ".md", path + "/index.md"):
+            if cand in pages:
+                out.add(cand)
+    return out
+
+
+def _listing(name, nodes, members, suggested, shared, titles, index, vectors, content, tree_count) -> str:
+    children = sorted(((c, i) for c, i in nodes.items() if name in i["part_of"]), key=lambda c: c[1]["title"].lower())
+    own = sorted({p for p in members[name] if p in shared}, key=lambda p: titles[p].lower())
+    sugg = sorted({p for p in suggested[name] if p in shared and p not in own}, key=lambda p: titles[p].lower())
+    blocks = []
+    if children:
+        blocks.append("\n".join(f"- **{_link(i['title'], i['path'])}** ({tree_count(c)} pages)" for c, i in children))
+    if own:
+        blocks.append("\n".join(f"- {_link(titles[p], p)}" for p in own))
+    if sugg:
+        blocks.append("Suggested by `brain update`, not confirmed yet:\n\n"
+                      + "\n".join(f"- {_link(titles[p], p)}" for p in sugg))
+    lines = ["## Pages", "", "\n\n".join(blocks) or "No pages yet."]
+    vec = vectors.get(name, {})
+    inside = set(own) | set(sugg)
+    elsewhere = sorted(((p, index.score(index.vectors.get(p, {}), vec)) for p in content
+                        if p not in inside and p in shared), key=lambda s: (-s[1], s[0]))
+    elsewhere = [s for s in elsewhere if s[1] >= relevance.RELATED_MIN][:8]
+    if elsewhere:
+        lines += ["", "## Related pages elsewhere", "", "Suggested from shared words, not reviewed:", ""]
+        lines += [f"- {_link(titles[p], p)}" for p, _ in elsewhere]
+    return "\n".join(lines).strip("\n")
+
+
+def _possible_nodes(content, fronts, titles, index, nodes, shared, texts) -> list[str]:
+    """Groups of strongly connected pages (links, or many shared words) that no node holds
+    yet: each could become a node. Listed for an AI assistant or a person to decide."""
+    pages = [p for p in content if p in shared]
+    strong: dict[str, set[str]] = defaultdict(set)
+    page_set = set(texts)
+    for p in pages:
+        for q in _links_from(texts[p], page_set):
+            if q in content and q in shared and q != p:
+                strong[p].add(q)
+                strong[q].add(p)
+        for q, s in index.related(p, limit=12, minimum=CLUSTER_MIN):
+            if q in shared:
+                strong[p].add(q)
+                strong[q].add(p)
+    groups: list[set[str]] = []
+    for p in sorted(pages, key=lambda p: (-len(strong[p]), p)):
+        group = {p} | strong[p]
+        if len(group) < CLUSTER_SIZE:
+            continue
+        # mostly inside one node below the head nodes (counting the nodes below it): held already
+        lower = Counter(n for q in group
+                        for n in {a for m in as_list(fronts[q].get("nodes")) for a in _lower_ancestry(m, nodes)})
+        if lower and lower.most_common(1)[0][1] >= 0.6 * len(group):
+            continue
+        if any(len(group & g) > 0.5 * min(len(group), len(g)) for g in groups):
+            continue
+        groups.append(group)
+    out = []
+    for group in groups:
+        centre = max(group, key=lambda q: (len(strong[q] & group), q))
+        weights = Counter()
+        for q in group:
+            weights.update(index.vectors.get(q, {}))
+        words = [w for w, _ in weights.most_common(3)]
+        spans = sorted({h for q in group for n in as_list(fronts[q].get("nodes")) for h in heads_of(n, nodes)})
+        where = f", across {', '.join(nodes[h]['title'] for h in spans)}" if spans else ""
+        listed = ", ".join(_link(titles[q], q) for q in sorted(group, key=lambda q: titles[q].lower())[:10])
+        more = f" and {len(group) - 10} more" if len(group) > 10 else ""
+        out.append(f"- **Around {_link(titles[centre], centre)}** ({len(group)} pages{where}; shared words: "
+                   f"{', '.join(words)}): {listed}{more}")
+    return out
+
+
+def _to_harvest(brain: Brain, content, fronts) -> list[str]:
+    from brain import structure
+    referenced = set()
+    for text in content.values():
+        for t in find_targets(text):
+            path = split_anchor(t.dest)[0].lstrip("/")
+            if path.startswith(structure.SOURCES + "/"):
+                referenced.add(path)
+    for f in fronts.values():
+        for key in ("harvested_from", "source_file"):
+            if f.get(key):
+                referenced.add(str(f[key]).lstrip("/"))
+    out = []
+    src = brain.vault / structure.SOURCES
+    if src.is_dir():
+        for f in sorted(src.rglob("*")):
+            rel = f.relative_to(brain.vault).as_posix()
+            if f.is_file() and not f.name.startswith(".") and rel not in referenced:
+                out.append(f"- `{rel}`")
+    return out
+
+
+def _unused_files(brain: Brain) -> list[str]:
+    from brain import moves
+    base = brain.vault / FILES
+    if not base.is_dir():
+        return []
+    all_files = moves._files(brain)
+    used = set()
+    for page in (f for f in all_files if f.endswith(".md")):
+        text = (brain.vault / page).read_text(encoding="utf-8", errors="replace")
+        dests = [t.dest for t in find_targets(text)] + [m.group(2) for m in moves.SVG_HREF_RE.finditer(text)] \
+            + re.findall(r'<img\b[^>]*?\bsrc="([^"]+)"', text)
+        for dest in dests:
+            if is_external(dest) or dest.startswith("#"):
+                continue
+            found = moves._resolve(split_anchor(dest)[0], posixpath.dirname(page), all_files)
+            if found:
+                used.add(found[0])
+    return sorted(f for f in all_files if f.startswith(FILES + "/") and f not in used)
+
+
+def _tasks_page(tasks: dict[str, list[str]]) -> str:
+    parts = ["# Tasks", "",
+             "Written by `brain update`; rewritten every run. Follow AGENTS.md. Nothing here is "
+             "required: the brain works without it.", ""]
+    heads = {
+        "possible nodes": ("Possible nodes", "Groups of pages that link to each other or share many words, "
+                           "and that no node holds yet. If a group is one topic, make it a node: a page "
+                           "with `node: true` and `part_of: [<node>]`, and add its name to the pages' "
+                           "`nodes`. Leave a group that is not one topic."),
+        "to harvest": ("Files to harvest", "For each file, write a source note with `harvested_from: <path>` "
+                       "in its front matter, a link to the file, a summary and key values with page "
+                       "references."),
+        "unknown nodes": ("Unknown nodes", "Names used in `nodes` or `part_of` that no node page has. Fix the "
+                          "name, or make the node: a page in vault/brain/ with that name and `node: true`."),
+        "deleted upstream": ("Deleted in the source", "Pages their wiki or repository deleted. Decide with the "
+                             "person whether each is wrong (remove it) or still useful (keep it; it stays the "
+                             "brain's own page). `brain prune` removes, in one go, those not edited, not "
+                             "linked and without typed connections."),
+        "unused files": ("Files no page uses", f"Attachments in vault/{FILES}/ that no page links to. Link "
+                         "them from the page they belong to, or ask the person whether they can be removed."),
+    }
+    for key, items in tasks.items():
+        title, how = heads[key]
+        parts += [f"## {title}", "", how, ""] + (items or ["None."]) + [""]
+    return "\n".join(parts)
+
+
+# ------------------------------------------------------------------ the site
+
+
+def sluggify(path: str) -> str:
+    """A vault path's address on the site, as Quartz makes it."""
+    s = path[:-3] if path.endswith(".md") else path
+    s = re.sub(r"\s", "-", s).replace("&", "-and-").replace("%", "-percent").replace("?", "").replace("#", "")
+    return s
+
+
+def site_data(brain: Brain) -> dict:
+    """What the site needs to draw a flat brain as if it had folders: per page (by its
+    address), its nodes, whether it is a node and under which nodes, its head node, its
+    links (written in it), its related pages (suggested) and reviewed connections."""
+    texts = _pages(brain)
+    fronts = {p: split_front_matter(t)[0] for p, t in texts.items()}
+    titles = {p: _title(p, t) for p, t in texts.items()}
+    nodes = nodes_of(brain, fronts, titles)
+    by_path = {i["path"]: n for n, i in nodes.items()}
+    page_set = set(texts)
+    relations = defaultdict(list)
+    path = brain.root / RELATIONSHIPS
+    if path.is_file():
+        try:
+            for r in json.loads(path.read_text(encoding="utf-8")):
+                if isinstance(r, dict) and r.get("source") in page_set and r.get("target") in page_set:
+                    relations[r["source"]].append({"target": sluggify(r["target"]), "type": str(r.get("type") or ""),
+                                                   "reason": str(r.get("reason") or "")})
+        except ValueError:
+            pass
+    pages = {}
+    for p, text in texts.items():
+        front = fronts[p]
+        name = by_path.get(p)
+        mine = [n for n in as_list(front.get("nodes")) if n in nodes]
+        sugg = [n for n in as_list(front.get("suggested_nodes")) if n in nodes and n not in mine]
+        if name:
+            parents = nodes[name]["part_of"]
+            cluster = (heads_of(name, nodes) or [""])[0]
+        else:
+            parents = []
+            cluster = next((h for n in mine + sugg for h in heads_of(n, nodes)), "")
+        related = []
+        m = re.search(r"<!-- brain:related start -->(.*?)<!-- brain:related end -->", text, re.S)
+        if m:
+            related = [sluggify(q) for q in _links_from(m.group(1), page_set)]
+        pages[sluggify(p)] = {
+            "node": name or "",
+            "head": bool(name and nodes[name]["head"]),
+            "nodes": mine,
+            "suggested": sugg,
+            "partOf": [n for n in parents if n in nodes],
+            "cluster": cluster,
+            "links": sorted(sluggify(q) for q in _links_from(text, page_set) if q != p),
+            "related": related,
+            "relations": relations.get(p, []),
+            "private": p.startswith(PRIVATE + "/"),
+        }
+    node_slugs = {n: sluggify(i["path"]) for n, i in nodes.items()}
+    return {"pages": pages, "nodes": node_slugs,
+            "heads": [n for n, i in nodes.items() if i["head"]]}
+
+
+# ------------------------------------------------------------------ AI assistant files
+
+
+AGENTS = """\
+# Instructions for AI assistants
+
+This folder is a shared brain built with build-a-brain (`brain`). These instructions
+apply to any AI assistant (Claude, Copilot, Codex, Gemini, ...). Pages are Markdown in
+`vault/`; the brain's settings are in `brain.yml`.
+
+## How the brain is organised
+
+- `vault/brain/`: every page, in one folder. Nothing is filed into folders: a page
+  belongs to **nodes** through its front matter, and can belong to several:
+  `nodes: [FePt, workflows]`.
+- Nodes are pages. The **head nodes** are listed under `head_nodes` in `brain.yml`, with a
+  description of what belongs in each (`vault/brain/<name>.md`). Any other page with
+  `node: true` is a node below them, with `part_of: [<node>, ...]`. People define the head
+  nodes; nodes below them form as the brain grows.
+- A page in no node is normal. It appears in the brain with no edges until it connects.
+- `suggested_nodes:` is added by `brain update` from shared words. Move a suggestion into
+  `nodes` to confirm it, or delete it to reject it (it is not suggested again).
+- `vault/files/`: attachments (images, scripts, PDFs), in one folder.
+- The contents page (`vault/contents/` by default; `paths.contents` in `brain.yml`) and the
+  Database page (`vault/database/`; `paths.database`) are written by `brain`. Leave them.
+- `vault/sources/`: files people drop in to be harvested (PDF, Excel, slides). They are not
+  pages; each one gets a source note.
+- `vault/private/`: the person's private notes. Git ignores it: never copy its content into
+  shared pages, and never link to it from them.
+- Pages imported from a wiki or repository keep `source` and `source_path` in their front
+  matter. `brain update` uses them to keep the page updated: never change or remove them.
+  Their `nodes` are kept when the page is refreshed from its source.
+- `brain.yml` can give imported pages nodes without you: a source's `node:` and `place:`
+  rules (source folder -> node). Suggest a rule when you see a pattern.
+
+## Updating the brain
+
+When asked to update the brain:
+
+1. Run `brain update`. It brings in changes from the sources, suggests nodes for pages in
+   none, refreshes related pages, the contents page and each node's page list, and writes
+   `knowledge/tasks.md`.
+2. Give pages their nodes: for a page in no node, or with `suggested_nodes`, decide from
+   the node descriptions and the page itself, and set `nodes:` (or leave it in none if
+   nothing fits yet). A page can be in several nodes.
+3. Work through `knowledge/tasks.md`:
+   - **Possible nodes**: groups of connected pages no node holds. If a group is one topic,
+     make it a node: a page in `vault/brain/` with `node: true`, `part_of: [<the node(s) it
+     sits under>]` and a short description, and add its name to its pages' `nodes`.
+   - **Files to harvest**: for each file in `vault/sources/`, write a source note. Front
+     matter: `title`, `harvested_from: sources/<file>`, `nodes`. Body: a link to the file,
+     a short summary, and key values, each with the page it is on. Quote numbers exactly.
+   - **Unknown nodes**: fix the name or make the node.
+   - **Deleted in the source**: ask the person whether each page was wrong (remove it with
+     `brain prune`, which only removes unedited, unlinked pages, or by hand) or is still
+     useful (keep it). Never delete a page the person has not agreed to remove.
+   - **Files no page uses**: link each from the page it belongs to, or ask the person.
+4. Run `brain update` again, so the lists and related pages follow.
+5. Tell the person what you changed and anything you were unsure of. Put questions in
+   your reply, never in files left in the brain. Never run `brain sync`: the person
+   reviews the changes and shares them.
+
+Pages from a source not approved for AI assistants (`llm_approval: false` in `brain.yml`)
+are for a person only: leave them.
+
+## Rules
+
+- Never edit between `<!-- brain:... start -->` and `<!-- brain:... end -->`: those
+  sections are rewritten by `brain update`.
+- Never edit `brain.lock`, or anything in `vault/sources/`.
+- Links are written from the vault root, e.g. `[Cormorant](brain/Cormorant.md)`. Rename a
+  page with `brain move <page> <new name>`, so links to it follow.
+- "Related" lists are suggestions from shared words, not facts. When answering
+  questions from the brain, cite the page you read and quote numbers from it.
+"""
+
+
+def agent_files() -> dict[str, str]:
+    from brain import structure
+    return {**structure.agent_files(), "AGENTS.md": AGENTS}

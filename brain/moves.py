@@ -216,6 +216,16 @@ def apply_moves(brain: Brain, mapping: dict[str, str]) -> list[str]:
                     redirects[k] = n
             redirects[o] = n
             redirects.pop(n, None)
+    # What `brain update` remembers per page in a flat brain (its suggestions, the ones
+    # people rejected, pages brain.yml already gave nodes) follows the page.
+    for key in ("suggested", "rejected"):
+        table = brain.lock.get(key)
+        if isinstance(table, dict):
+            for o, n in mapping.items():
+                if o in table:
+                    table[n] = table.pop(o)
+    if isinstance(brain.lock.get("ruled"), list):
+        brain.lock["ruled"] = [mapping.get(r, r) for r in brain.lock["ruled"]]
     brain.save_lock()
     rel_note = _move_relationships(brain, mapping)
     out = []

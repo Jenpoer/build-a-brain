@@ -16,17 +16,20 @@ export interface BrainHomeOptions {
   rank: Record<string, number>
   /** Searches offered under the search box. Use terms the wiki actually contains. */
   suggestions: string[]
+  /** A flat brain: whether lines for links written in pages are drawn (`graph.links`). */
+  graph?: { links: boolean }
 }
 
 const defaultOptions: BrainHomeOptions = {
   labels: {},
   rank: {},
   suggestions: [],
+  graph: { links: true },
 }
 
 export default ((userOpts?: Partial<BrainHomeOptions>) => {
   const opts = { ...defaultOptions, ...userOpts }
-  const cfg = JSON.stringify({ labels: opts.labels, rank: opts.rank })
+  const cfg = JSON.stringify({ labels: opts.labels, rank: opts.rank, graph: opts.graph ?? { links: true } })
 
   const BrainHome: QuartzComponent = ({ displayClass }: QuartzComponentProps) => {
     return (

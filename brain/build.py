@@ -226,7 +226,10 @@ def build(recipe: dict, base: Path, *, folder: Path | None = None, push: bool = 
             structure.set_paths(brain, **{k: v for k, v in recipe["paths"].items() if k in ("contents", "database")})
             brain.save_config()
         if recipe.get("head_nodes"):
-            # Head nodes first, so sources can go straight into theirs (`node:`).
+            # A brain with head nodes is flat: every page in vault/brain/, in nodes by its
+            # front matter. Head nodes first, so sources can go straight into theirs.
+            brain.config["layout"] = "flat"
+            brain.save_config()
             out += structure.configure(brain, recipe["head_nodes"])
             brain = project.load(folder)
         for s in recipe["sources"]:
@@ -234,7 +237,7 @@ def build(recipe: dict, base: Path, *, folder: Path | None = None, push: bool = 
                                    branch=s.get("branch"), wiki_urls=s.get("wiki_urls"), path=s.get("path"),
                                    docs_first=s.get("docs_first", s["folder"].startswith("applications/")),
                                    exclude=s.get("exclude"), link=False, node=s.get("node"),
-                                   mirror=bool(s.get("mirror"))))
+                                   mirror=bool(s.get("mirror")), place=s.get("place")))
             brain = project.load(folder)
             if s.get("place"):
                 brain.source(s["id"])["place"] = dict(s["place"])

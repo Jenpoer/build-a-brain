@@ -1,0 +1,54 @@
+import fs from "fs"
+import path from "path"
+
+// What `brain site` writes for a flat brain (kb-explorer.json, `flat`): per page address,
+// its nodes and connections. Read once, at build time, by the content index (which hands
+// it to the browser: explorer and home graph) and by the breadcrumbs.
+
+export type BrainPage = {
+  node: string // the node this page is ("" for a page that is not a node)
+  head: boolean // a head node
+  nodes: string[] // nodes it belongs to (confirmed)
+  suggested: string[] // nodes `brain update` suggested, not confirmed
+  partOf: string[] // for a node: the nodes it sits under
+  cluster: string // its head node, for colour and position ("" when in none)
+  links: string[] // pages it links to (written in it)
+  related: string[] // suggested connections (shared words)
+  relations: Array<{ target: string; type: string; reason: string }> // reviewed connections
+  private: boolean // a private note (this computer only)
+}
+
+export type BrainData = {
+  pages: Record<string, BrainPage>
+  nodes: Record<string, string> // node name -> its page's address
+  heads: string[]
+}
+
+let cached: BrainData | null | undefined
+export function brainData(): BrainData | null {
+  if (cached !== undefined) return cached
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(process.cwd(), "kb-explorer.json"), "utf-8"))
+    cached = raw.flat ?? null
+  } catch {
+    cached = null
+  }
+  return cached ?? null
+}
+
+// The chain of node addresses above a page, head node first, by each page's first node.
+export function nodeChain(data: BrainData, slug: string): string[] {
+  const chain: string[] = []
+  const seen = new Set<string>()
+  let page = data.pages[slug]
+  let name = page?.node ? page.partOf[0] : (page?.nodes[0] ?? page?.suggested[0])
+  while (name && !seen.has(name)) {
+    seen.add(name)
+    const at = data.nodes[name]
+    if (!at) break
+    chain.unshift(at)
+    page = data.pages[at]
+    name = page?.partOf[0]
+  }
+  return chain
+}

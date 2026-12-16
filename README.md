@@ -230,7 +230,9 @@ Where cron has no other way to sign in to GitLab, use the brain's SSH address
 | Bring in what changed in the sources | `brain update`, then `brain sync` |
 | Add another wiki, repository or folder | `brain add <url or folder> --label "..."` (add `--folder applications/<name>` to file it under Applications), then `brain sync`. The new folder is linked from its parent page, or from the home page |
 | Organise pages by topic | `brain move <page or folder> <folder or new path>`, then `brain sync`. Links, connections and the page's updates from its source follow it |
-| Give the brain head nodes (top-level sections) | `brain build --configure` (asks for them), then ask your AI assistant to update the brain. See "Head nodes" below |
+| Give the brain head nodes (top-level sections) | `brain build --configure` (asks for them), then ask your AI assistant to update the brain. See [A flat brain](#a-flat-brain) |
+| Put a page in a node | Add `nodes: [<node>]` to its front matter (several are fine), or confirm a `suggested_nodes` |
+| Keep a note to yourself | Give it `private: true`: it stays on your computer, linked to the brain; `brain share <note>` publishes it |
 | Harvest a PDF, spreadsheet or slides | Drop it in `vault/sources/`, then `brain update`: it is listed under "Files to harvest" in `knowledge/tasks.md` for your AI assistant (or you) |
 | Get everyone else's changes | `brain sync` |
 | Join a brain someone else made | `git clone <its git URL>`, `cd` into it, `brain sync` from then on |
@@ -285,10 +287,10 @@ brain build my-brain \
 | `--group` | `gitlab_group:` | Another account or group than your setting |
 | `--no-push` | | Build on your computer only |
 | | `exclude:` (per source) | Pages (`Sandbox`), folders (`Drafts/`) or patterns (`Notes/*`) not to import, now or in later updates |
-| `--head-node "name: description"` | `head_nodes:` | The brain's sections, `vault/nodes/<name>/` (asked for if none are given) |
+| `--head-node "name: description"` | `head_nodes:` | The brain's top-level nodes (asked for if none are given). The brain is then flat: see [A flat brain](#a-flat-brain) |
 | | `paths:` | Folder names: `contents`, `database` (these are the defaults) |
-| | `node:` (per source) | The section all its pages go in (`vault/nodes/<node>/<folder>/`) |
-| | `place:` (per source) | Source folder or page -> where it goes, e.g. `"FePt/": nodes/materials/FePt`; pages without a rule or `node` wait in `inbox/` |
+| | `node:` (per source) | The node all its pages belong to (`nodes: [<node>]`) |
+| | `place:` (per source) | Source folder or page -> its node, e.g. `"FePt/": materials/FePt` (FePt, a node under materials, is created if needed); pages without a rule or `node` are in no node, which is fine |
 | | `mirror: true` (per source) | Always follow the source: edits here are overwritten, pages deleted there are removed |
 | | `search_suggestions:` | Words offered under the search box on the home page |
 
@@ -317,14 +319,16 @@ brain sync
 | Command | What it does |
 |---|---|
 | `brain build <recipe or name> ...` | Makes a new brain in a new repository in one step. `--head-node "name: description"` (repeatable, or `head_nodes:` in the recipe; asked for if none) organises it by head nodes |
-| `brain build --configure [--head-node "name: description"]...` | For an existing brain: adds head nodes (asks for them if none are given) and creates `vault/nodes/<name>/`, `vault/guide/`, `vault/sources/` and `AGENTS.md` with pointer files for Claude, Copilot and Gemini. Never removes a head node or overwrites a page |
+| `brain build --configure [--head-node "name: description"]...` | For an existing brain: adds head nodes (asks for them if none are given; Enter keeps the ones in `brain.yml`) and creates what they need: their pages, the contents page, `vault/sources/` and `AGENTS.md` with pointer files for Claude, Copilot and Gemini. Never removes a head node or overwrites a page |
+| `brain flatten [--dry-run]` | Turns a brain organised by folders (`vault/nodes/...`) into a flat one: every page into `vault/brain/`, attachments into `vault/files/`, folders into nodes, the pages in them their members. Links, `brain.lock`, `place` rules and connections follow. Undo with `brain undo` |
+| `brain share <note>` | Makes a private note (`vault/private/`) a normal page in `vault/brain/`; the next `brain sync` publishes it |
 | `brain config [<key> <value>]` | Your settings: `gitlab`, `group`, `pages` (Pages domain), and an optional CI `runner_tag` |
 | `brain init <folder>` | Creates an empty brain: `brain.yml`, `vault/` with a home page and a Datasets page, Obsidian settings, a first commit |
 | `brain add <url, folder or file>` | Imports a source into a **new** vault folder (`--path docs` for one folder of it, `--exclude` for pages not to import) and links it from its parent folder's page or the home page (`--no-link` skips that). Changes no existing page except adding that link |
 | `brain update [<id>]` | Brings in changes from sources and connected databases (all by default). See below |
 | `brain update --new-only` | Adds only a source's new pages; refreshes nothing |
 | `brain move <path> <dest> [--dry-run]` | Moves or renames a page, file or folder in `vault/`: into `dest` if it is an existing folder (or ends with `/`), else to that new path. Rewrites links to it in every page (and its own relative links), keeps its record in `brain.lock` so `brain update` still refreshes it, updates `knowledge/relationships.json` if there is one, and keeps the old path as a redirect in `brain.lock`. Undo with `brain undo` |
-| `brain add <url or folder> --node <head node> [--mirror]` | Imports straight into a head node (`vault/nodes/<node>/<folder>/`); `--mirror` makes the source always win (see below) |
+| `brain add <url or folder> --node <node> [--mirror]` | Imports with every page in that node (a flat brain; in a folder brain, into `vault/nodes/<node>/<folder>/`); `--mirror` makes the source always win (see below) |
 | `brain prune [<id>] [--dry-run]` | Removes pages deleted in their source that were not edited here, are not linked from other pages and have no typed connections; lists the rest and why. Undo with `brain undo` |
 | `brain remove <id>` | Forgets a source. Its pages stay in the brain |
 | `brain connect aiida --profile P --user "First Last" [--share <group>...]` | Connects an AiiDA profile in a cloned brain; `brain update` then writes that person's runs to the Datasets page |
@@ -390,9 +394,84 @@ sources:
 
 Pages that need judgement (no rule, no `node`) go to `inbox/` and the task list.
 
-### Head nodes
+### A flat brain
 
-A brain can be organised by head nodes: its top-level sections, set in `brain.yml` with a
+A brain with head nodes is flat: every page sits in one folder, and the structure comes
+from nodes and connections, not folders. People define the head nodes; everything below
+them forms as the brain grows.
+
+```
+vault/
+  index.md          home page (the graph)
+  brain/            every page: what people write, what sources bring in, the node pages
+    index.md        the Brain page
+    <head node>.md  one page per head node in brain.yml
+  files/            attachments (images, PDFs, scripts)
+  contents/         a directory of the brain (its list is written by brain update)
+  database/         the Database page and AiiDA results
+  sources/          files to harvest (PDF, Excel, slides): each gets a note
+  private/          your private notes: this computer only, never committed or published
+AGENTS.md           instructions for any AI assistant (CLAUDE.md etc. only point to it)
+knowledge/tasks.md  what needs judgement, written by brain update (not committed)
+```
+
+**Nodes are pages, and a page joins them in its front matter.** A page can be in several
+nodes, and nothing ever has to move:
+
+```yaml
+---
+title: Magnetic anisotropy of L1₀ FePt
+nodes: [FePt, theory]        # set by people or an AI assistant
+suggested_nodes: [workflows] # added by brain update: move it to `nodes` to confirm, delete it to reject
+---
+```
+
+The head nodes are listed in `brain.yml` (`head_nodes:`, with a description of what
+belongs in each). Any other page with `node: true` is a node below them:
+
+```yaml
+---
+title: Density functional theory
+node: true
+part_of: [theory, workflows]   # it can sit under several nodes
+---
+```
+
+**Pages in no node are normal.** They appear in the brain, with no lines, until they
+connect to something. `brain update`:
+
+- suggests a node for a page in none, from shared words (`suggested_nodes`); a suggestion
+  someone deletes is not made again;
+- lists groups of pages that link to each other or share many words, and that no node
+  holds yet, as **Possible nodes** in `knowledge/tasks.md`: an AI assistant or a person
+  makes a group a node if it is one topic;
+- adds a **Related** list to each page (shared words, computed locally, no AI model);
+- writes each node's page list (the nodes below it, then its pages, then suggestions),
+  the Brain page and the contents page.
+
+On the site, nothing looks different: the explorer shows each node as a folder (a page
+in two nodes is in both), breadcrumbs follow a page's first node, and the home graph
+groups pages by head node. Pages in no node float in the middle. Suggested lines (related
+pages, suggested nodes) are dashed; links, reviewed connections
+(`knowledge/relationships.json`) and confirmed nodes are solid. `graph: {links: false}`
+in `brain.yml` draws only reviewed connections and nodes.
+
+**Private notes.** Give a page `private: true` and `brain update` (or `brain sync`) moves it
+to `vault/private/`, which git ignores. It shows in your own brain (`brain site --serve`),
+with its connections, and nowhere else: shared pages never list it, and the published
+site never has it. `brain share <note>` makes it a normal page. Private notes are only on
+that computer.
+
+**Converting a brain organised by folders:** `brain flatten` (try `--dry-run` first).
+`vault/nodes/<head node>/` becomes the head node's page, each folder below it a node,
+and the pages in them its members; pages outside `vault/nodes/` become pages in no node.
+Two pages with the same name get the name of their folder added
+(`Defects-FePt.md`). `brain undo` puts everything back.
+
+### Head nodes in a brain organised by folders
+
+Brains made before flat brains keep `vault/nodes/<name>/` folders until `brain flatten`.
+They are organised by head nodes too: top-level sections, set in `brain.yml` with a
 description of what belongs in each.
 
 ```yaml

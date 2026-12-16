@@ -15,7 +15,8 @@ import { FullSlug, getFullSlug, resolveRelative } from "../../util/path"
 // The layout is a live force simulation (d3-force), as in Quartz's and Obsidian's graph
 // views: nodes keep moving, can be dragged, and settle again when released.
 
-type Kind = "core" | "hub" | "page"
+// core: a wiki's root; hub: a folder or head node; sub: a node below a head node (flat brain)
+type Kind = "core" | "hub" | "sub" | "page"
 
 type Cluster = { id: string; name: string; color: string; ax: number; ay: number }
 
@@ -31,11 +32,21 @@ type Node = SimulationNodeDatum & {
   r: number
   x: number
   y: number
+  private?: boolean // a private note: shown on this computer only
 }
 
-type Link = { source: Node; target: Node; same: boolean }
+// What a line stands for (flat brain): a link written in a page, a reviewed connection,
+// a page's place in a node, or a suggestion (related pages, suggested nodes): drawn dashed.
+type Link = { source: Node; target: Node; same: boolean; suggested?: boolean }
 
-type BrainCfg = { labels: Record<string, string>; rank: Record<string, number> }
+type BrainCfg = {
+  labels: Record<string, string>
+  rank: Record<string, number>
+  graph?: { links: boolean }
+}
+
+const LOOSE = "_loose" // pages in no node yet
+const LOOSE_COLOR = "#9aa5a0"
 
 // Greens and teals, spread in hue so neighbouring clusters stay distinguishable.
 const PALETTE = [
@@ -64,7 +75,101 @@ const esc = (s: string) =>
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
 const norm = (s: string) => s.replace(/^\/+|\/+$/g, "").replace(/\/index$/, "")
 
+// A flat brain (every page in brain/): clusters are head nodes, from each page's nodes;
+// lines are links, reviewed connections, membership and suggestions. Pages in no node
+// float in the middle with no lines until they connect.
+function buildFlatGraph(index: Record<string, ContentDetails>, cfg: BrainCfg) {
+  const nodes: Node[] = []
+  const byId = new Map<string, Node>()
+  const clusters = new Map<string, Cluster>()
+  const label = (head: string) => cfg.labels["brain/" + head] ?? head.replace(/-/g, " ")
+  const infoOf = new Map<string, NonNullable<ContentDetails["brain"]>>()
+  for (const [slug, d] of Object.entries(index)) {
+    const id = norm(slug)
+    const b = d.brain
+    if (!b || id === "brain" || !(id.startsWith("brain/") || id.startsWith("private/"))) continue
+    infoOf.set(id, b)
+    const cluster = b.cluster || LOOSE
+    const n: Node = {
+      id,
+      title: String(d.title || id.split("/").pop()),
+      kind: b.head ? "hub" : b.node ? "sub" : "page",
+      cluster,
+      text: d.content ?? "",
+      out: [],
+      inc: [],
+      nb: [],
+      r: 0,
+      x: 0,
+      y: 0,
+      private: b.private,
+    }
+    nodes.push(n)
+    byId.set(id, n)
+    if (!clusters.has(cluster)) {
+      const name = cluster === LOOSE ? "In no node yet" : label(cluster)
+      clusters.set(cluster, { id: cluster, name, color: "", ax: 0, ay: 0 })
+    }
+  }
+  const links: Link[] = []
+  const seen = new Map<string, Link>()
+  const nodeSlug = new Map<string, string>()
+  for (const [slug, d] of Object.entries(index)) if (d.brain?.node) nodeSlug.set(d.brain.node, norm(slug))
+  function connect(a: Node | undefined, b: Node | undefined, suggested: boolean, directed = true) {
+    if (!a || !b || a === b) return
+    const key = a.id < b.id ? a.id + "|" + b.id : b.id + "|" + a.id
+    const had = seen.get(key)
+    if (had) {
+      if (!suggested) had.suggested = false // a confirmed line wins over a suggestion
+      return
+    }
+    if (directed) {
+      a.out.push(b)
+      b.inc.push(a)
+    }
+    const l: Link = { source: a, target: b, same: a.cluster === b.cluster, suggested }
+    seen.set(key, l)
+    links.push(l)
+    a.nb.push(b)
+    b.nb.push(a)
+  }
+  const showLinks = cfg.graph?.links !== false
+  for (const n of nodes) {
+    const b = infoOf.get(n.id)
+    if (!b) continue
+    for (const r of b.relations) connect(n, byId.get(norm(r.target)), false)
+    if (showLinks) for (const t of b.links) connect(n, byId.get(norm(t)), false)
+    for (const m of b.nodes) connect(n, byId.get(nodeSlug.get(m) ?? ""), false, false)
+    for (const p of b.partOf) connect(n, byId.get(nodeSlug.get(p) ?? ""), false, false)
+    for (const m of b.suggested) connect(n, byId.get(nodeSlug.get(m) ?? ""), true, false)
+    for (const t of b.related) connect(n, byId.get(norm(t)), true, false)
+  }
+  const rank = (id: string) => cfg.rank["brain/" + id] ?? 1e12
+  const ring = [...clusters.values()]
+    .filter((c) => c.id !== LOOSE)
+    .sort((a, b) => rank(a.id) - rank(b.id) || a.name.localeCompare(b.name))
+  ring.forEach((c, i) => {
+    const ang = -Math.PI / 2 + (i * Math.PI * 2) / Math.max(ring.length, 1)
+    c.ax = Math.cos(ang) * RING
+    c.ay = Math.sin(ang) * RING
+    c.color = PALETTE[i % PALETTE.length]
+  })
+  const loose = clusters.get(LOOSE)
+  if (loose) loose.color = LOOSE_COLOR
+  for (const n of nodes) {
+    n.r = n.kind === "hub" ? 11 : n.kind === "sub" ? 8 : 4.5 + Math.min(n.nb.length, 10) * 0.6
+    const c = clusters.get(n.cluster)!
+    const ang = Math.random() * Math.PI * 2,
+      rad = n.cluster === LOOSE ? 60 + Math.random() * 160 : 30 + Math.random() * 60
+    n.x = c.ax * 0.6 + Math.cos(ang) * rad
+    n.y = c.ay * 0.6 + Math.sin(ang) * rad
+  }
+  const order = [...ring, ...(loose ? [loose] : [])]
+  return { nodes, byId, links, clusters, order }
+}
+
 function buildGraph(index: Record<string, ContentDetails>, cfg: BrainCfg) {
+  if (Object.values(index).some((d) => d.brain)) return buildFlatGraph(index, cfg)
   const nodes: Node[] = []
   const byId = new Map<string, Node>()
   const clusters = new Map<string, Cluster>()
@@ -253,6 +358,13 @@ async function setupBrain(root: HTMLElement) {
   const orphans = nodes.filter((n) => n.kind === "page" && n.nb.length === 0).length
   $(".brain-stats").textContent =
     `${nodes.length} pages · ${links.length} links · ${orphans} pages with no links yet`
+  if (clusters.has(LOOSE) || nodes.some((n) => n.kind === "sub")) {
+    const loose = nodes.filter((n) => n.cluster === LOOSE).length
+    const sugg = links.filter((l) => l.suggested).length
+    $(".brain-stats").textContent =
+      `${nodes.length} pages · ${links.length - sugg} connections · ${sugg} suggested (dashed)` +
+      (loose ? ` · ${loose} in no node yet` : "")
+  }
 
   // ---------- view state ----------
   let W = 0,
@@ -439,10 +551,23 @@ async function setupBrain(root: HTMLElement) {
     ctx.strokeStyle = lit ? T.edgeDim : T.edge
     ctx.beginPath()
     for (const l of links) {
+      if (l.suggested) continue
       ctx.moveTo(l.source.x, l.source.y)
       ctx.lineTo(l.target.x, l.target.y)
     }
     ctx.stroke()
+    // suggestions (related pages, suggested nodes): fainter and dashed until reviewed
+    ctx.setLineDash([4 / view.k, 4 / view.k])
+    ctx.globalAlpha = 0.7
+    ctx.beginPath()
+    for (const l of links) {
+      if (!l.suggested) continue
+      ctx.moveTo(l.source.x, l.source.y)
+      ctx.lineTo(l.target.x, l.target.y)
+    }
+    ctx.stroke()
+    ctx.setLineDash([])
+    ctx.globalAlpha = 1
     if (lit) {
       const centre = selected ?? (hits.size || clusterFocus ? null : (dragging ?? hovered))
       ctx.lineWidth = 1.6 / view.k
@@ -476,6 +601,16 @@ async function setupBrain(root: HTMLElement) {
         ctx.arc(n.x, n.y, r * 0.45, 0, Math.PI * 2)
         ctx.fillStyle = T.bg
         ctx.fill()
+      }
+      if (n.private) {
+        // a private note (this computer only): dashed ring
+        ctx.beginPath()
+        ctx.arc(n.x, n.y, r + 2.5 / view.k, 0, Math.PI * 2)
+        ctx.setLineDash([2 / view.k, 2 / view.k])
+        ctx.lineWidth = 1.2 / view.k
+        ctx.strokeStyle = T.text
+        ctx.stroke()
+        ctx.setLineDash([])
       }
       if (n === selected || n === hovered || hits.has(n)) {
         ctx.globalAlpha = 1
@@ -523,8 +658,8 @@ async function setupBrain(root: HTMLElement) {
         r = nodeScreenR(n)
       if (x < -60 || y < -20 || x > W + 60 || y > H + 20) continue
       if (n.kind !== "page") {
-        ctx.font = "600 12.5px " + T.font
-        const label = clusters.get(n.cluster)!.name
+        ctx.font = (n.kind === "sub" ? "600 11.5px " : "600 12.5px ") + T.font
+        const label = n.kind === "sub" ? n.title : clusters.get(n.cluster)!.name
         const w = ctx.measureText(label).width + 20,
           h = 24,
           bx = clamp(x - w / 2, 2, W - w - 2),
