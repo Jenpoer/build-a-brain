@@ -198,7 +198,7 @@ function createFolderNode(
   const simpleFolderPath = simplifySlug(folderPath)
   const folderIsPrefixOfCurrentSlug =
     simpleFolderPath === currentSlug.slice(0, simpleFolderPath.length) ||
-    [...currentVirtual].some((v) => v.startsWith(simpleFolderPath + "/"))
+    [...currentVirtual].some((v) => v.startsWith(simpleFolderPath.replace(/\/$/, "") + "/"))
 
   if (!isCollapsed || folderIsPrefixOfCurrentSlug) {
     folderOuter.classList.add("open")
