@@ -61,11 +61,15 @@ def _update(args) -> int:
         print("Nothing to update: no sources (`brain add`) or connections (`brain connect`).")
         return 0
     failed = 0
+    newly_gone: list[str] = []
     for sid in ids:
         try:
             if brain.source(sid):
+                before = {rel for _s, rel, _r in upstream.gone_pages(project.load(args.root), sid)}
                 report = sources.update(brain, sid, new_only=args.new_only, dry_run=args.dry_run)
                 print("\n".join(report.lines()) + (" (dry run)" if args.dry_run else ""))
+                newly_gone += [rel for rel in report.gone_upstream
+                               if rel not in before and rel not in report.removed]
             elif brain.connection(sid):
                 if args.dry_run:
                     print(f"{sid}: would refresh from AiiDA (dry run)")
@@ -76,10 +80,39 @@ def _update(args) -> int:
         except BrainError as exc:
             failed += 1
             print(f"ERROR   {exc}")
+    if newly_gone and not args.dry_run:
+        _ask_prune(args, newly_gone)
     if not args.new_only:
         for line in structure.refresh(project.load(args.root), dry_run=args.dry_run):
             print(line)
     return 1 if failed else 0
+
+
+def _ask_prune(args, newly_gone: list[str]) -> None:
+    """Pages a source deleted in this update are kept unless the person says otherwise:
+    asked here when someone is at the terminal (No by default), else listed for later."""
+    brain = project.load(args.root)
+    plan = upstream.prune(brain, dry_run=True, only=set(newly_gone))
+    removable = [line.strip() for line in plan[1:] if line.startswith("  ") and not line.strip().startswith("kept")]
+    print(f"\n{len(newly_gone)} pages were deleted in their source. They are still in the brain, "
+          "listed under \"Deleted in the source\" in knowledge/tasks.md.")
+    if not removable:
+        print("None can be pruned (each was edited, is linked, or has connections): decide case by case.")
+        return
+    print("These were not edited here, are not linked and have no connections:")
+    for rel in removable:
+        print(f"  {rel}")
+    if not sys.stdin.isatty():
+        print("Run `brain prune` to remove them, or leave them: they stay the brain's own pages.")
+        return
+    try:
+        answer = input(f"Remove these {len(removable)} pages now? [y/N] ").strip().lower()
+    except EOFError:
+        answer = ""
+    if answer in ("y", "yes"):
+        print("\n".join(upstream.prune(project.load(args.root), only=set(removable))))
+    else:
+        print("Kept. `brain prune` removes them later; `brain undo` brings back a pruned page.")
 
 
 def cmd_move(args) -> int:
@@ -133,6 +166,8 @@ def cmd_prune(args) -> int:
 
     def perform(record):
         print("\n".join(upstream.prune(project.load(args.root), args.id)))
+        # node page lists, related pages and node memberships follow the removed pages
+        print("\n".join(structure.refresh(project.load(args.root))))
         return 0
     return history.run(brain, "prune", perform)
 

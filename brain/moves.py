@@ -183,6 +183,7 @@ def apply_moves(brain: Brain, mapping: dict[str, str]) -> list[str]:
     page, records in brain.lock, redirects, knowledge/relationships.json."""
     if not mapping:
         return []
+    renamed_nodes = _node_renames(brain, mapping)
     files_before = _files(brain)
     records = _records_by_path(brain)
     before = {}  # page -> its bytes before links were rewritten
@@ -234,7 +235,74 @@ def apply_moves(brain: Brain, mapping: dict[str, str]) -> list[str]:
         out.append(f"  links rewritten in {len(others)} other pages")
     if rel_note:
         out.append(f"  {rel_note}")
+    if renamed_nodes:
+        out += _rename_nodes(brain, renamed_nodes)
     return out
+
+
+def _node_renames(brain: Brain, mapping: dict[str, str]) -> dict[str, str]:
+    """Node pages a move renames in a flat brain (old name -> new): a node is named by its
+    page, so renaming the page renames the node, head nodes included."""
+    from brain import flat, structure
+    if not flat.is_flat(brain):
+        return {}
+    heads = {n["name"] for n in structure.head_nodes(brain)}
+    out = {}
+    for o, n in mapping.items():
+        if not (o.endswith(".md") and n.endswith(".md")) or flat.stem(o) == flat.stem(n):
+            continue
+        front, _ = split_front_matter((brain.vault / o).read_text(encoding="utf-8", errors="replace"))
+        if front.get("node") is True or flat.stem(o) in heads:
+            out[flat.stem(o)] = flat.stem(n)
+    return out
+
+
+def _rename_nodes(brain: Brain, renamed: dict[str, str]) -> list[str]:
+    """After a node page is renamed: every page's `nodes`, `suggested_nodes` and `part_of`,
+    the head node's name and the sources' `node` and `place` in brain.yml, and brain.lock's
+    suggestions follow."""
+    from brain import flat, structure
+    from brain.pages import set_front
+    heads = []
+    for item in brain.config.get("head_nodes") or []:
+        n = structure.parse_node(item)
+        if n["name"] in renamed:
+            n["name"] = renamed[n["name"]]
+            heads.append(n)
+        else:
+            heads.append(item)
+    if heads:
+        brain.config["head_nodes"] = heads
+    if isinstance(brain.lock.get("nodes"), list):
+        brain.lock["nodes"] = [renamed.get(n, n) for n in brain.lock["nodes"]]
+
+    def swap(names):
+        return [renamed.get(n, n) for n in flat.as_list(names)]
+    pages = 0
+    for page in sorted(_files(brain)):
+        if not page.endswith(".md"):
+            continue
+        path = brain.vault / page
+        text = path.read_text(encoding="utf-8", errors="replace")
+        front, _ = split_front_matter(text)
+        keys = {k: swap(front[k]) for k in ("nodes", "suggested_nodes", "part_of")
+                if k in front and swap(front[k]) != flat.as_list(front[k])}
+        if keys:
+            path.write_text(set_front(text, **keys), encoding="utf-8", newline="\n")
+            pages += 1
+    for source in brain.config.get("sources") or []:
+        if source.get("node") in renamed:
+            source["node"] = renamed[source["node"]]
+        for pattern, to in list((source.get("place") or {}).items()):
+            parts = str(to).strip("/").split("/")
+            source["place"][pattern] = "/".join(renamed.get(p, p) for p in parts)
+    brain.save_config()
+    for key in ("suggested", "rejected"):
+        for page, names in (brain.lock.get(key) or {}).items():
+            brain.lock[key][page] = swap(names)
+    brain.save_lock()
+    names = ", ".join(f"{o} -> {n}" for o, n in renamed.items())
+    return [f"  node renamed ({names}): {pages} pages and brain.yml follow"]
 
 
 def _common(mapping: dict[str, str]) -> str:

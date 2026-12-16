@@ -510,6 +510,33 @@ def apply_rules(brain: Brain) -> list[str]:
     return [f"{count} pages put in nodes by brain.yml (`place`, `node`)"] if count else []
 
 
+def drop_deleted_nodes(brain: Brain) -> list[str]:
+    """A node whose page was deleted (by hand, `brain prune`, or its source with `mirror`)
+    is taken out of every page's `nodes`, `suggested_nodes` and `part_of`: its pages stay,
+    in their other nodes or in none, and get suggestions like any page in no node.
+    brain.lock remembers the nodes of the last update, so a name that was never a node
+    (a typo) is listed as an unknown node instead of being removed."""
+    texts = _pages(brain)
+    fronts = {p: split_front_matter(t)[0] for p, t in texts.items()}
+    titles = {p: _title(p, t) for p, t in texts.items()}
+    current = set(nodes_of(brain, fronts, titles))
+    known = brain.lock.get("nodes")
+    brain.lock["nodes"] = sorted(current)
+    deleted = set(known or []) - current
+    if not deleted:
+        return []
+    changed = 0
+    for p, front in fronts.items():
+        keys = {k: [n for n in as_list(front[k]) if n not in deleted]
+                for k in ("nodes", "suggested_nodes", "part_of") if k in front}
+        keys = {k: v for k, v in keys.items() if v != as_list(fronts[p][k])}
+        if keys:
+            (brain.vault / p).write_text(set_front(texts[p], **keys), encoding="utf-8", newline="\n")
+            changed += 1
+    return [f"node{'s' if len(deleted) > 1 else ''} {', '.join(sorted(deleted))} deleted: taken out of "
+            f"{changed} pages (they keep their other nodes, or get suggestions)"]
+
+
 def refresh(brain: Brain, *, dry_run: bool = False) -> list[str]:
     """`brain update` for a flat brain: suggest nodes for loose pages, related pages,
     each node's page list, the Brain and contents pages, and the task list."""
@@ -520,6 +547,7 @@ def refresh(brain: Brain, *, dry_run: bool = False) -> list[str]:
         pre += secure_private(brain)
         pre += ensure_pages(brain)
         pre += apply_rules(brain)
+        pre += drop_deleted_nodes(brain)
     texts = _pages(brain)
     fronts = {p: split_front_matter(t)[0] for p, t in texts.items()}
     titles = {p: _title(p, t) for p, t in texts.items()}

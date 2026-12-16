@@ -679,7 +679,7 @@ def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = Fa
     gone = set(report.gone_upstream)
     for rel, rec in list(files.items()):
         if rel in gone:
-            if mirror:
+            if mirror and rel in report.removed:
                 (brain.vault / rel).unlink(missing_ok=True)
                 files.pop(rel)
             else:

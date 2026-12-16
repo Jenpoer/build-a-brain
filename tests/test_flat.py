@@ -128,6 +128,73 @@ def test_flatten_needs_head_nodes_and_runs_once(brain_dir, wiki):
         flat.flatten(project.load(brain_dir))
 
 
+def test_renaming_a_page_keeps_links_and_renaming_a_node_keeps_its_members(brain_dir, wiki):
+    flattened(brain_dir, wiki)
+    v = brain_dir / "vault"
+    moves.move(project.load(brain_dir), "brain/Installing.md", "brain/Installation.md")
+    assert "brain/Installation.md#requirements" in (v / "brain" / "Getting-started.md").read_text()
+    b = project.load(brain_dir)
+    assert b.lock["redirects"]["brain/Installing.md"] == "brain/Installation.md"
+    assert "brain/Installation.md" in b.lock["sources"]["proj-wiki"]["files"]
+    out = moves.move(b, "brain/Guides.md", "brain/Tutorials.md")
+    assert any("node renamed (Guides -> Tutorials)" in line for line in out)
+    assert front(v / "brain" / "Getting-started.md")["nodes"] == ["Tutorials"]
+    structure.refresh(project.load(brain_dir))
+    assert "[Guides](brain/Tutorials.md)" in (v / "brain" / "workflows.md").read_text()
+    # a head node too: brain.yml and the nodes under it follow
+    moves.move(project.load(brain_dir), "brain/workflows.md", "brain/methods.md")
+    b = project.load(brain_dir)
+    assert [n["name"] for n in structure.head_nodes(b)] == ["materials", "software", "methods"]
+    assert front(v / "brain" / "Tutorials.md")["part_of"] == ["methods"]
+    structure.refresh(b)
+    assert not (v / "brain" / "workflows.md").exists()
+    assert "[Guides](brain/Tutorials.md)" in (v / "brain" / "methods.md").read_text()
+
+
+def test_deleting_a_node_takes_it_out_of_its_pages(brain_dir, wiki):
+    flattened(brain_dir, wiki)
+    v = brain_dir / "vault"
+    (v / "brain" / "Guides.md").unlink()
+    out = "\n".join(structure.refresh(project.load(brain_dir)))
+    assert "node Guides deleted" in out
+    assert "nodes" not in front(v / "brain" / "Getting-started.md")
+    assert "Guides" not in (brain_dir / "knowledge" / "tasks.md").read_text().split("## Unknown nodes")[1]
+
+
+def test_update_asks_before_pruning_and_keeps_by_default(brain_dir, wiki, monkeypatch, capsys):
+    import sys
+    from brain.cli import main
+    flattened(brain_dir, wiki)
+    commit_all(brain_dir)
+    git(wiki, "rm", "-q", "Scratch.md")
+    commit_all(wiki, "delete a page")
+    scratch = brain_dir / "vault" / "brain" / "Scratch.md"
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt="": "")      # Enter: the default, No
+    main(["--root", str(brain_dir), "update"])
+    out = capsys.readouterr().out
+    assert "Remove these 1 pages now? [y/N]" not in out              # input() prints the prompt
+    assert "brain/Scratch.md" in out and "Kept." in out and scratch.is_file()
+    # asked again only for pages deleted since: yes now removes it with `brain prune`
+    from brain import upstream
+    upstream.prune(project.load(brain_dir), only={"brain/Scratch.md"})
+    assert not scratch.exists()
+
+
+def test_pages_deleted_in_the_source_are_listed_and_pruned(brain_dir, wiki):
+    from brain import upstream
+    flattened(brain_dir, wiki)
+    commit_all(brain_dir)
+    git(wiki, "rm", "-q", "Scratch.md")
+    commit_all(wiki, "delete a page")
+    report = sources.update(project.load(brain_dir), "proj-wiki")
+    assert report.gone_upstream == ["brain/Scratch.md"]
+    structure.refresh(project.load(brain_dir))
+    assert "`brain/Scratch.md` (from proj-wiki: `Scratch.md`)" in (brain_dir / "knowledge" / "tasks.md").read_text()
+    upstream.prune(project.load(brain_dir))
+    assert not (brain_dir / "vault" / "brain" / "Scratch.md").exists()
+
+
 # ------------------------------------------------------------------ updates from sources
 
 

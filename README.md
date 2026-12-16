@@ -370,6 +370,19 @@ pages, suggested nodes) are dashed; links, reviewed connections
 (`knowledge/relationships.json`) and confirmed nodes are solid. `graph: {links: false}`
 in `brain.yml` draws only reviewed connections and nodes.
 
+**Renaming and deleting pages.** Nothing needs fixing by hand:
+
+| What happens | What follows |
+|---|---|
+| You rename a page (`brain move brain/A.md brain/B.md`) | Links to it in every page, its record in `brain.lock` (so updates from its source still reach it), reviewed connections, and a redirect from the old name |
+| You rename a node's page, a head node's included | All of the above, plus every page's `nodes:` and `part_of:`, the head node's name in `brain.yml`, and `node:`/`place:` rules |
+| You delete a node's page | The next `brain update` takes the node out of its pages' `nodes:` and `part_of:`; they keep their other nodes, or get suggestions |
+| The source renames a page | The brain's copy follows (no duplicate); it keeps its name and nodes here |
+| The source deletes a page | It is kept and listed; `brain update` asks whether to remove it (No by default) |
+
+Rename in Obsidian rather than with `brain move` and Obsidian updates the links;
+`brain update` still finds an imported page by its `source` and `source_path`.
+
 **Private notes.** Give any page you write `private: true`:
 
 ```markdown
@@ -567,7 +580,7 @@ brain sync
 | Page changed | Edited | Brain's copy kept; listed |
 | Page changed | Deleted | Not restored; listed |
 | Page renamed | — | The brain's copy follows the rename (no duplicate); if it is still where it was imported, it takes the new name too |
-| Page deleted | — | Kept, marked as deleted, listed under "Deleted in the source" in `knowledge/tasks.md`; `brain prune` removes the unedited, unlinked ones |
+| Page deleted | — | Kept, marked as deleted, listed under "Deleted in the source" in `knowledge/tasks.md`. Run at a terminal, `brain update` lists the ones that could go (not edited, not linked, no connections) and asks whether to remove them now (No by default); `brain prune` removes them later |
 
 A source with `mirror: true` in `brain.yml` (or `brain add --mirror`) always follows the
 source: changes overwrite the brain's copy even if it was edited, and pages deleted in the
