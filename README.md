@@ -11,6 +11,11 @@ link.
 edited there. `brain update` brings in what is new in a source without overwriting your
 edits, and `brain sync` shares the brain between team members.
 
+**A brain is flat.** Every page sits in one folder; you define a few top-level **head
+nodes** (materials, theory, software, ...), pages belong to nodes through their front
+matter, and the nodes below the head nodes form as the brain grows and pages connect.
+Nothing has to be filed. See [A flat brain](#a-flat-brain).
+
 - [Walkthrough: from nothing to a published brain](#walkthrough-from-nothing-to-a-published-brain)
 - [A flat brain](#a-flat-brain): pages, nodes and private notes, with examples
 - [Turning an existing brain into a flat brain](#turning-an-existing-brain-into-a-flat-brain)
@@ -73,22 +78,38 @@ name: my-brain                      # the GitLab project, and the local folder
 title: My team's brain              # shown on the site
 search_suggestions: [setup, results, methods]   # offered under the home page's search box
 
+head_nodes:                         # the brain's top-level nodes, and what belongs in each
+  - name: materials
+    description: Materials we study, one node each, with their results
+  - name: theory
+    description: General theory not tied to one material
+  - name: workflows
+    description: How we run calculations, from the basic tutorial on
+  - name: software
+    description: Installing the codes we use
+
 sources:                            # wikis, repositories, folders, files
   - id: example
     url: https://gitlab.example.com/my-group/my-project.wiki.git
-    folder: my-project              # where its pages go in the brain
     label: My project wiki          # its name on the site
     exclude: [Sandbox, Drafts/]     # pages and folders not to import
     branch: main
+    place:                          # optional: wiki folder or page -> node
+      "FePt/": materials/FePt       # a node FePt under materials (created for you)
+      "Theory/": theory
 
 applications:                       # software the team uses: its docs/ folder
   - id: tool
     url: https://github.com/me/my-tool.git
     label: My tool
     path: docs
+    node: software                  # optional: all its pages in one node
 ```
 
-More keys are in [Recipe keys and options](#recipe-keys-and-options).
+`place:` and `node:` are optional: pages without them start in no node, `brain update`
+suggests one for each, and an AI assistant or you confirm them. If the recipe has no
+`head_nodes`, `brain build` asks for them. More keys are in
+[Recipe keys and options](#recipe-keys-and-options).
 
 ### Step 4. Build the brain
 
@@ -99,8 +120,10 @@ brain build my-brain.yml --dry-run
 brain build my-brain.yml
 ```
 
-This creates the folder `my-brain`, imports every source into its own folder, writes a
-home page, and pushes to `https://gitlab.example.com/my-group/my-brain.git`. GitLab
+This creates the folder `my-brain`, imports every source's pages into `vault/brain/`
+(attachments into `vault/files/`) with the nodes your rules give them, writes a page for
+each head node, the home page and the contents page, and pushes to
+`https://gitlab.example.com/my-group/my-brain.git`. GitLab
 creates the project on that first push (where your GitLab allows it), using the sign-in
 git already has: no token. If anything fails before the push, the folder is removed and
 nothing is created on GitLab.
@@ -113,7 +136,10 @@ brain site --serve                  # http://localhost:8080; Ctrl+C to stop
 ```
 
 The first time, this installs Quartz's packages (a few minutes); later builds take
-seconds. Open `vault/` in Obsidian to write pages; link them with `[[folder/page]]`.
+seconds. Open `vault/` in Obsidian to write pages in `vault/brain/`; link them with
+`[[page]]`, and put them in nodes with `nodes: [...]` (see [A flat brain](#a-flat-brain)).
+Then ask your AI assistant to "update the brain": it gives pages in no node their nodes
+and makes new nodes from groups of connected pages (`AGENTS.md`).
 
 ### Step 6. Publish it permanently
 
@@ -228,12 +254,13 @@ Where cron has no other way to sign in to GitLab, use the brain's SSH address
 
 | You want to | Do |
 |---|---|
-| Write or edit pages | Edit `vault/` (in Obsidian or any editor), then `brain sync` |
+| Write or edit pages | Edit `vault/brain/` (in Obsidian or any editor), then `brain sync` |
 | Bring in what changed in the sources | `brain update`, then `brain sync` |
-| Add another wiki, repository or folder | `brain add <url or folder> --label "..."` (add `--folder applications/<name>` to file it under Applications), then `brain sync`. The new folder is linked from its parent page, or from the home page |
-| Organise pages by topic | `brain move <page or folder> <folder or new path>`, then `brain sync`. Links, connections and the page's updates from its source follow it |
-| Give the brain head nodes (top-level sections) | `brain build --configure` (asks for them), then ask your AI assistant to update the brain. See [A flat brain](#a-flat-brain) |
+| Add another wiki, repository or folder | `brain add <url or folder> --label "..."` (`--node <node>` puts all its pages in that node), then `brain sync` |
 | Put a page in a node | Add `nodes: [<node>]` to its front matter (several are fine), or confirm a `suggested_nodes` |
+| Make a new node | A page with `node: true` and `part_of: [<node>]`, or let your AI assistant make one from "Possible nodes" in `knowledge/tasks.md` |
+| Add a head node | Add it under `head_nodes:` in `brain.yml` (or `brain build --configure --head-node "name: description"`), then `brain update` |
+| Rename a page | `brain move <page> <new name>`, then `brain sync`. Links, connections and the page's updates from its source follow it |
 | Keep a note to yourself | Give it `private: true`: it stays on your computer, linked to the brain; `brain share <note>` publishes it |
 | Harvest a PDF, spreadsheet or slides | Drop it in `vault/sources/`, then `brain update`: it is listed under "Files to harvest" in `knowledge/tasks.md` for your AI assistant (or you) |
 | Get everyone else's changes | `brain sync` |
@@ -246,157 +273,7 @@ them and run `brain sync` again.
 
 ---
 
-## When something goes wrong
-
-| What you see | What it means | What to do |
-|---|---|---|
-| `brain: command not found` | pip's command folder isn't on your `PATH` | Activate the environment you installed into, or add its `bin` (`Scripts` on Windows) folder to `PATH` |
-| `brain build` says `repository: (none: local only ...)` | No `gitlab`/`group` settings | Step 2, or push by hand: `git remote add origin <git URL>` in the brain, then `brain sync` |
-| `fatal: not a git repository` | A git command ran outside the brain's folder | `cd` into the brain first |
-| The pipeline says **pending** / **stuck** | No runner has picked the job up | Check the runner is listed with a green dot (step 6.4); if it has a tag, the CI file needs the same tag under `tags:` |
-| `x509: certificate signed by unknown authority`, or curl errors 60/77 in the setup script | The runner's machine doesn't trust your GitLab's certificate | Run the setup script again: it fetches the missing certificate authorities. If it still stops, ask IT for the company root certificate |
-| `Verifying runner... is removed` / `403 Forbidden` | GitLab doesn't know the token | Use a fresh token, copied with the copy button; the script shows its start and length so a bad paste is visible |
-| `scp` made a file called `user@machine` next to the script | The address had no colon at the end | Delete that file and use `<user>@<machine>:` |
-| The build fails at installing build-a-brain | No access to build-a-brain's repository | Add the `GITHUB_TOKEN` variable (step 6.5), or check the runner's machine can reach github.com |
-| GitLab says the variable "can't be masked" | Older GitLab masks only some characters | Use a classic GitHub token (Tokens (classic), only the `repo` scope, short expiry) |
-| A page you excluded is still in the brain | It was imported before you excluded it | Delete it in `vault/`, then `brain sync`; `brain update` won't bring it back |
-
----
-
-## Reference
-
-### Recipe keys and options
-
-`brain build` takes a recipe, command-line options, or both:
-
-```bash
-brain build my-brain \
-  --repo https://gitlab.example.com/my-group/my-project.wiki.git \
-  --application https://github.com/me/my-tool.git \
-  --source ~/papers/review.pdf \
-  --database aiida:my-profile --share my-group
-```
-
-| Option | Recipe key | What it adds |
-|---|---|---|
-| `<name>` | `name:` | Repository and folder name |
-| `--title` | `title:` | Name shown on the site (default: the name) |
-| `--repo` | `sources:` | A wiki or repository, into its own top-level folder |
-| `--application` | `applications:` | Docs of software the team uses, under `applications/<name>/`: the repository's `docs/` folder if it has one (its README becomes the application's page), else all of it. `path:` picks another folder; `path: .` takes all of it |
-| `--source` | `sources:` | A local folder or file. On the command line a file goes under `files/<name>/` |
-| `--database aiida:<profile> --share <group>` | `connections:` | An AiiDA profile for the Datasets page (where AiiDA is installed) |
-| `--site` | `site:` | Where the site is published; also writes the GitLab Pages CI file |
-| `--group` | `gitlab_group:` | Another account or group than your setting |
-| `--no-push` | | Build on your computer only |
-| | `exclude:` (per source) | Pages (`Sandbox`), folders (`Drafts/`) or patterns (`Notes/*`) not to import, now or in later updates |
-| `--head-node "name: description"` | `head_nodes:` | The brain's top-level nodes (asked for if none are given). The brain is then flat: see [A flat brain](#a-flat-brain) |
-| | `paths:` | Folder names: `contents`, `database` (these are the defaults) |
-| | `node:` (per source) | The node all its pages belong to (`nodes: [<node>]`) |
-| | `place:` (per source) | Source folder or page -> its node, e.g. `"FePt/": materials/FePt` (FePt, a node under materials, is created if needed); pages without a rule or `node` are in no node, which is fine |
-| | `mirror: true` (per source) | Always follow the source: edits here are overwritten, pages deleted there are removed |
-| | `search_suggestions:` | Words offered under the search box on the home page |
-
-The command line wins for name, title, site and group; sources and connections from both
-are added together. Local paths in a recipe are relative to the recipe file. A source can
-also have `branch:`, `label:`, `id:`, `path:` and `exclude:`.
-
-`exclude`: `Page` leaves out one page, `Folder/` a whole folder (a page named like the
-folder stays unless listed too), and `*` patterns match page names and file paths. Case,
-spaces and hyphens are matched as GitLab does. Adding a page to `exclude` later stops
-updates to it; the copy already in the brain stays until you delete it.
-
-### Building step by step instead
-
-```bash
-brain init my-brain --title "My brain"       # an empty brain (a git repository)
-cd my-brain
-brain add https://gitlab.example.com/my-group/my-project.wiki.git --label "Project wiki" --exclude Sandbox
-brain add ~/papers                           # a folder of Markdown, PDFs, images
-git remote add origin <git URL>
-brain sync
-```
-
-### Commands
-
-| Command | What it does |
-|---|---|
-| `brain build <recipe or name> ...` | Makes a new brain in a new repository in one step. `--head-node "name: description"` (repeatable, or `head_nodes:` in the recipe; asked for if none) organises it by head nodes |
-| `brain build --configure [--head-node "name: description"]...` | For an existing brain: adds head nodes (asks for them if none are given; Enter keeps the ones in `brain.yml`) and creates what they need: their pages, the contents page, `vault/sources/` and `AGENTS.md` with pointer files for Claude, Copilot and Gemini. Never removes a head node or overwrites a page |
-| `brain flatten [--dry-run]` | Turns a brain organised by folders (`vault/nodes/...`) into a flat one: every page into `vault/brain/`, attachments into `vault/files/`, folders into nodes, the pages in them their members. Links, `brain.lock`, `place` rules and connections follow. Undo with `brain undo` |
-| `brain share <note>` | Makes a private note (`vault/private/`) a normal page in `vault/brain/`; the next `brain sync` publishes it |
-| `brain config [<key> <value>]` | Your settings: `gitlab`, `group`, `pages` (Pages domain), and an optional CI `runner_tag` |
-| `brain init <folder>` | Creates an empty brain: `brain.yml`, `vault/` with a home page and a Datasets page, Obsidian settings, a first commit |
-| `brain add <url, folder or file>` | Imports a source into a **new** vault folder (`--path docs` for one folder of it, `--exclude` for pages not to import) and links it from its parent folder's page or the home page (`--no-link` skips that). Changes no existing page except adding that link |
-| `brain update [<id>]` | Brings in changes from sources and connected databases (all by default). See below |
-| `brain update --new-only` | Adds only a source's new pages; refreshes nothing |
-| `brain move <path> <dest> [--dry-run]` | Moves or renames a page, file or folder in `vault/`: into `dest` if it is an existing folder (or ends with `/`), else to that new path. Rewrites links to it in every page (and its own relative links), keeps its record in `brain.lock` so `brain update` still refreshes it, updates `knowledge/relationships.json` if there is one, and keeps the old path as a redirect in `brain.lock`. Undo with `brain undo` |
-| `brain add <url or folder> --node <node> [--mirror]` | Imports with every page in that node (a flat brain; in a folder brain, into `vault/nodes/<node>/<folder>/`); `--mirror` makes the source always win (see below) |
-| `brain prune [<id>] [--dry-run]` | Removes pages deleted in their source that were not edited here, are not linked from other pages and have no typed connections; lists the rest and why. Undo with `brain undo` |
-| `brain remove <id>` | Forgets a source. Its pages stay in the brain |
-| `brain connect aiida --profile P --user "First Last" [--share <group>...]` | Connects an AiiDA profile in a cloned brain; `brain update` then writes that person's runs to the Datasets page |
-| `brain connect aiida --repo <url> ...` | The same without a clone: connects, writes the results, commits and pushes |
-| `brain connect aiida --configure --repo <url> --profile P --user "First Last"` | Only saves the connection and remembers the brain on this machine; groups come later with `brain push-results --add-group` (as `dftflow run` does) |
-| `brain push-results [--repo <url>] [--add-group G]` | Refreshes and pushes this machine's AiiDA results to every brain it is connected to (or one), without a clone (e.g. from cron); `--add-group` shares another group first |
-| `brain sync` | Commits your changes, pulls everyone else's, pushes. If two people changed the same lines, it stops and lists the files; fix them and run it again |
-| `brain site [--serve]` | Builds the website into `public/`: a top-bar tab per vault folder, the graph home page, the Datasets dashboard |
-| `brain site --ci <address>` | Writes the GitLab Pages CI file for publishing at that address |
-| `brain runner [--executor shell] [--site <address>]` | Gives the brain its own GitLab runner: prints a checklist and writes a setup script for the runner's machine |
-| `brain status` | Sources, connections and unshared changes |
-
-### What `brain update` does with a source's changes
-
-| In the source | In the brain | Result |
-|---|---|---|
-| New page | — | Added, and placed (below) |
-| Page changed | Not edited (wherever it has been moved) | Refreshed |
-| Page changed | Edited | Brain's copy kept; listed |
-| Page changed | Deleted | Not restored; listed |
-| Page renamed | — | The brain's copy follows the rename (no duplicate); if it is still where it was imported, it takes the new name too |
-| Page deleted | — | Kept, marked as deleted, listed under "Deleted in the source" in `knowledge/tasks.md`; `brain prune` removes the unedited, unlinked ones |
-
-A source with `mirror: true` in `brain.yml` (or `brain add --mirror`) always follows the
-source: changes overwrite the brain's copy even if it was edited, and pages deleted in the
-source are removed. Use it for things nobody edits in the brain, such as a tool's docs.
-
-Pages are found by where they came from, not by where they are: with `brain move`, or
-moved by hand (in Obsidian), a page keeps its `source` and `source_path` front matter, and
-`brain update` finds it there. Links in refreshed pages point at where the linked pages
-are now.
-
-A page new in the source is placed, in this order:
-
-1. by a rule in the source's `place` setting in `brain.yml`, for example
-   `place: {"Troubleshooting/": nodes/software/troubleshooting}` (a folder, a page name or a
-   `*` pattern, matched as for `exclude`);
-2. next to the pages beside it: if the other pages from its folder in the source were all
-   moved to one place, it goes there too;
-3. in the source's head node, if it has `node:` (`vault/nodes/<node>/<folder>/...`);
-4. in its usual place, while the source's own vault folder still holds its pages;
-5. otherwise in `inbox/`, listed by `brain update`, to place with `brain move`.
-
-`place` and `node` also apply to pages already imported: with head nodes, `brain update`
-moves every imported page that is not yet in a head node to where `brain.yml` says, so a
-brain can be reorganised by editing `brain.yml` alone:
-
-```yaml
-sources:
-  - id: team-wiki
-    url: https://gitlab.example.com/team/project.wiki.git
-    folder: team-wiki
-    node: workflows                        # everything from this wiki, unless a rule says otherwise
-    place:
-      "FePt/": nodes/materials/FePt        # this wiki folder goes here
-      "Software": nodes/software           # and this page here
-  - id: my-tool
-    url: https://github.com/me/my-tool.git
-    folder: my-tool
-    node: software
-    mirror: true                           # nobody edits these here: always follow the source
-```
-
-Pages that need judgement (no rule, no `node`) go to `inbox/` and the task list.
-
-### A flat brain
+## A flat brain
 
 A brain with head nodes is flat: every page sits in one folder, and the structure comes
 from nodes and connections, not folders. People define the head nodes; everything below
@@ -509,7 +386,7 @@ shows with its links and nodes, drawn with a dashed ring; nobody else sees it, a
 pages never list it. When it is ready, `brain share <note name>` makes it a normal page,
 and the next `brain sync` publishes it. Private notes live on that computer only.
 
-### Turning an existing brain into a flat brain
+## Turning an existing brain into a flat brain
 
 For a brain made before flat brains: by folders (`vault/nodes/<name>/`), or before head
 nodes (one folder per source). `brain undo` puts everything back at any step.
@@ -582,7 +459,175 @@ nodes (one folder per source). `brain undo` puts everything back at any step.
 
 5. Share it: `brain sync`.
 
-### Head nodes in a brain organised by folders
+---
+
+## When something goes wrong
+
+| What you see | What it means | What to do |
+|---|---|---|
+| `brain: command not found` | pip's command folder isn't on your `PATH` | Activate the environment you installed into, or add its `bin` (`Scripts` on Windows) folder to `PATH` |
+| `brain build` says `repository: (none: local only ...)` | No `gitlab`/`group` settings | Step 2, or push by hand: `git remote add origin <git URL>` in the brain, then `brain sync` |
+| `fatal: not a git repository` | A git command ran outside the brain's folder | `cd` into the brain first |
+| The pipeline says **pending** / **stuck** | No runner has picked the job up | Check the runner is listed with a green dot (step 6.4); if it has a tag, the CI file needs the same tag under `tags:` |
+| `x509: certificate signed by unknown authority`, or curl errors 60/77 in the setup script | The runner's machine doesn't trust your GitLab's certificate | Run the setup script again: it fetches the missing certificate authorities. If it still stops, ask IT for the company root certificate |
+| `Verifying runner... is removed` / `403 Forbidden` | GitLab doesn't know the token | Use a fresh token, copied with the copy button; the script shows its start and length so a bad paste is visible |
+| `scp` made a file called `user@machine` next to the script | The address had no colon at the end | Delete that file and use `<user>@<machine>:` |
+| The build fails at installing build-a-brain | No access to build-a-brain's repository | Add the `GITHUB_TOKEN` variable (step 6.5), or check the runner's machine can reach github.com |
+| GitLab says the variable "can't be masked" | Older GitLab masks only some characters | Use a classic GitHub token (Tokens (classic), only the `repo` scope, short expiry) |
+| A page you excluded is still in the brain | It was imported before you excluded it | Delete it in `vault/`, then `brain sync`; `brain update` won't bring it back |
+
+---
+
+## Reference
+
+### Recipe keys and options
+
+`brain build` takes a recipe, command-line options, or both:
+
+```bash
+brain build my-brain \
+  --repo https://gitlab.example.com/my-group/my-project.wiki.git \
+  --application https://github.com/me/my-tool.git \
+  --source ~/papers/review.pdf \
+  --database aiida:my-profile --share my-group
+```
+
+| Option | Recipe key | What it adds |
+|---|---|---|
+| `<name>` | `name:` | Repository and folder name |
+| `--title` | `title:` | Name shown on the site (default: the name) |
+| `--repo` | `sources:` | A wiki or repository: its pages go into `vault/brain/`, its attachments into `vault/files/` |
+| `--application` | `applications:` | Docs of software the team uses, under `applications/<name>/`: the repository's `docs/` folder if it has one (its README becomes the application's page), else all of it. `path:` picks another folder; `path: .` takes all of it |
+| `--source` | `sources:` | A local folder or file. On the command line a file goes under `files/<name>/` |
+| `--database aiida:<profile> --share <group>` | `connections:` | An AiiDA profile for the Datasets page (where AiiDA is installed) |
+| `--site` | `site:` | Where the site is published; also writes the GitLab Pages CI file |
+| `--group` | `gitlab_group:` | Another account or group than your setting |
+| `--no-push` | | Build on your computer only |
+| | `exclude:` (per source) | Pages (`Sandbox`), folders (`Drafts/`) or patterns (`Notes/*`) not to import, now or in later updates |
+| `--head-node "name: description"` | `head_nodes:` | The brain's top-level nodes (asked for if none are given). The brain is then flat: see [A flat brain](#a-flat-brain) |
+| | `paths:` | Folder names: `contents`, `database` (these are the defaults) |
+| | `node:` (per source) | The node all its pages belong to (`nodes: [<node>]`) |
+| | `place:` (per source) | Source folder or page -> its node, e.g. `"FePt/": materials/FePt` (FePt, a node under materials, is created if needed); pages without a rule or `node` are in no node, which is fine |
+| | `mirror: true` (per source) | Always follow the source: edits here are overwritten, pages deleted there are removed |
+| | `search_suggestions:` | Words offered under the search box on the home page |
+
+The command line wins for name, title, site and group; sources and connections from both
+are added together. Local paths in a recipe are relative to the recipe file. A source can
+also have `branch:`, `label:`, `id:`, `path:` and `exclude:`.
+
+`exclude`: `Page` leaves out one page, `Folder/` a whole folder (a page named like the
+folder stays unless listed too), and `*` patterns match page names and file paths. Case,
+spaces and hyphens are matched as GitLab does. Adding a page to `exclude` later stops
+updates to it; the copy already in the brain stays until you delete it.
+
+### Building step by step instead
+
+```bash
+brain init my-brain --title "My brain"       # an empty brain (a git repository)
+cd my-brain
+brain add https://gitlab.example.com/my-group/my-project.wiki.git --label "Project wiki" --exclude Sandbox
+brain add ~/papers                           # a folder of Markdown, PDFs, images
+git remote add origin <git URL>
+brain sync
+```
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `brain build <recipe or name> ...` | Makes a new brain in a new repository in one step. `--head-node "name: description"` (repeatable, or `head_nodes:` in the recipe; asked for if none) organises it by head nodes |
+| `brain build --configure [--head-node "name: description"]...` | For an existing brain: adds head nodes (asks for them if none are given; Enter keeps the ones in `brain.yml`) and creates what they need: their pages, the contents page, `vault/sources/` and `AGENTS.md` with pointer files for Claude, Copilot and Gemini. Never removes a head node or overwrites a page |
+| `brain flatten [--dry-run]` | Turns a brain organised by folders (`vault/nodes/...`) into a flat one: every page into `vault/brain/`, attachments into `vault/files/`, folders into nodes, the pages in them their members. Links, `brain.lock`, `place` rules and connections follow. Undo with `brain undo` |
+| `brain share <note>` | Makes a private note (`vault/private/`) a normal page in `vault/brain/`; the next `brain sync` publishes it |
+| `brain config [<key> <value>]` | Your settings: `gitlab`, `group`, `pages` (Pages domain), and an optional CI `runner_tag` |
+| `brain init <folder>` | Creates an empty brain: `brain.yml`, `vault/` with a home page and a Datasets page, Obsidian settings, a first commit |
+| `brain add <url, folder or file>` | Imports a source into a **new** vault folder (`--path docs` for one folder of it, `--exclude` for pages not to import) and links it from its parent folder's page or the home page (`--no-link` skips that). Changes no existing page except adding that link |
+| `brain update [<id>]` | Brings in changes from sources and connected databases (all by default). See below |
+| `brain update --new-only` | Adds only a source's new pages; refreshes nothing |
+| `brain move <path> <dest> [--dry-run]` | Moves or renames a page, file or folder in `vault/`: into `dest` if it is an existing folder (or ends with `/`), else to that new path. Rewrites links to it in every page (and its own relative links), keeps its record in `brain.lock` so `brain update` still refreshes it, updates `knowledge/relationships.json` if there is one, and keeps the old path as a redirect in `brain.lock`. Undo with `brain undo` |
+| `brain add <url or folder> --node <node> [--mirror]` | Imports with every page in that node (a flat brain; in a folder brain, into `vault/nodes/<node>/<folder>/`); `--mirror` makes the source always win (see below) |
+| `brain prune [<id>] [--dry-run]` | Removes pages deleted in their source that were not edited here, are not linked from other pages and have no typed connections; lists the rest and why. Undo with `brain undo` |
+| `brain remove <id>` | Forgets a source. Its pages stay in the brain |
+| `brain connect aiida --profile P --user "First Last" [--share <group>...]` | Connects an AiiDA profile in a cloned brain; `brain update` then writes that person's runs to the Datasets page |
+| `brain connect aiida --repo <url> ...` | The same without a clone: connects, writes the results, commits and pushes |
+| `brain connect aiida --configure --repo <url> --profile P --user "First Last"` | Only saves the connection and remembers the brain on this machine; groups come later with `brain push-results --add-group` (as `dftflow run` does) |
+| `brain push-results [--repo <url>] [--add-group G]` | Refreshes and pushes this machine's AiiDA results to every brain it is connected to (or one), without a clone (e.g. from cron); `--add-group` shares another group first |
+| `brain sync` | Commits your changes, pulls everyone else's, pushes. If two people changed the same lines, it stops and lists the files; fix them and run it again |
+| `brain site [--serve]` | Builds the website into `public/`: a top-bar tab per vault folder, the graph home page, the Datasets dashboard |
+| `brain site --ci <address>` | Writes the GitLab Pages CI file for publishing at that address |
+| `brain runner [--executor shell] [--site <address>]` | Gives the brain its own GitLab runner: prints a checklist and writes a setup script for the runner's machine |
+| `brain status` | Sources, connections and unshared changes |
+
+### What `brain update` does with a source's changes
+
+| In the source | In the brain | Result |
+|---|---|---|
+| New page | — | Added, and placed (below) |
+| Page changed | Not edited (wherever it has been moved) | Refreshed |
+| Page changed | Edited | Brain's copy kept; listed |
+| Page changed | Deleted | Not restored; listed |
+| Page renamed | — | The brain's copy follows the rename (no duplicate); if it is still where it was imported, it takes the new name too |
+| Page deleted | — | Kept, marked as deleted, listed under "Deleted in the source" in `knowledge/tasks.md`; `brain prune` removes the unedited, unlinked ones |
+
+A source with `mirror: true` in `brain.yml` (or `brain add --mirror`) always follows the
+source: changes overwrite the brain's copy even if it was edited, and pages deleted in the
+source are removed. Use it for things nobody edits in the brain, such as a tool's docs.
+
+Pages are found by where they came from, not by where they are: with `brain move`, or
+moved by hand (in Obsidian), a page keeps its `source` and `source_path` front matter, and
+`brain update` finds it there. Links in refreshed pages point at where the linked pages
+are now.
+
+In a flat brain, a page new in the source goes into `vault/brain/` (a file into
+`vault/files/`), and gets its nodes, in this order:
+
+1. from a rule in the source's `place` setting in `brain.yml`, e.g.
+   `place: {"Troubleshooting/": software/troubleshooting}` (a folder, a page name or a `*`
+   pattern, matched as for `exclude`; the value is a node, or a path of nodes);
+2. from the pages beside it: if the other pages from its folder in the source are all in
+   the same nodes, it joins them;
+3. the source's `node:`;
+4. otherwise none: it is a page in no node, and `brain update` suggests one.
+
+A page that is already in the brain keeps its nodes when it is refreshed from its source.
+`place` and `node` also give nodes to imported pages that have none yet, once, so a rule
+added to `brain.yml` later applies to the pages already there.
+
+In a brain organised by folders (before flat brains), a page new in the source is placed,
+in this order:
+
+1. by a rule in the source's `place` setting in `brain.yml`, for example
+   `place: {"Troubleshooting/": nodes/software/troubleshooting}` (a folder, a page name or a
+   `*` pattern, matched as for `exclude`);
+2. next to the pages beside it: if the other pages from its folder in the source were all
+   moved to one place, it goes there too;
+3. in the source's head node, if it has `node:` (`vault/nodes/<node>/<folder>/...`);
+4. in its usual place, while the source's own vault folder still holds its pages;
+5. otherwise in `inbox/`, listed by `brain update`, to place with `brain move`.
+
+`place` and `node` also apply to pages already imported: with head nodes, `brain update`
+moves every imported page that is not yet in a head node to where `brain.yml` says, so a
+brain can be reorganised by editing `brain.yml` alone:
+
+```yaml
+sources:
+  - id: team-wiki
+    url: https://gitlab.example.com/team/project.wiki.git
+    folder: team-wiki
+    node: workflows                        # everything from this wiki, unless a rule says otherwise
+    place:
+      "FePt/": nodes/materials/FePt        # this wiki folder goes here
+      "Software": nodes/software           # and this page here
+  - id: my-tool
+    url: https://github.com/me/my-tool.git
+    folder: my-tool
+    node: software
+    mirror: true                           # nobody edits these here: always follow the source
+```
+
+Pages that need judgement (no rule, no `node`) go to `inbox/` and the task list.
+
+### Brains organised by folders (before flat brains)
 
 Brains made before flat brains keep `vault/nodes/<name>/` folders until `brain flatten`.
 They are organised by head nodes too: top-level sections, set in `brain.yml` with a
