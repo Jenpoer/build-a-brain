@@ -305,13 +305,14 @@ def flatten(brain: Brain, *, dry_run: bool = False) -> list[str]:
         if new != text:
             (brain.vault / path).write_text(new, encoding="utf-8", newline="\n")
 
-    # brain.yml: flat, and `place` rules name nodes instead of folders.
-    by_folder = {d: n for d, n in folder_node.items()}
+    # brain.yml: flat, and `place` rules that named a folder now name its node. Other rules
+    # are kept as written ("materials/FePt": FePt, under materials; created by brain update).
     for source in brain.config.get("sources") or []:
         rules = source.get("place") or {}
         for pattern, to in list(rules.items()):
             target = str(to).strip("/")
-            rules[pattern] = by_folder.get(target) or target.split("/")[-1]
+            if target in folder_node:
+                rules[pattern] = folder_node[target]
     brain.config["layout"] = "flat"
     structure._order_config(brain)
     brain.save_config()

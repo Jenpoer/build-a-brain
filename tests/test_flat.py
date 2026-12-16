@@ -89,6 +89,27 @@ def test_flatten_turns_folders_into_nodes_and_links_follow(brain_dir, wiki):
     assert "vault/brain/" in (brain_dir / "AGENTS.md").read_text()
 
 
+def test_flatten_a_brain_made_before_head_nodes(brain_dir, wiki):
+    """A brain with only source folders: head nodes and rules written in brain.yml."""
+    added(brain_dir, wiki)
+    b = project.load(brain_dir)
+    b.config["head_nodes"] = [{"name": "workflows", "description": "how we work"},
+                              {"name": "software", "description": "codes we use"}]
+    source = b.config["sources"][0]
+    source["node"] = "workflows"
+    source["place"] = {"Guides/": "workflows/guides", "Software": "software"}
+    b.save_config()
+    flat.flatten(project.load(brain_dir))
+    structure.refresh(project.load(brain_dir))
+    v = brain_dir / "vault"
+    assert front(v / "brain" / "guides.md") == {"title": "guides", "node": True, "part_of": ["workflows"]}
+    assert front(v / "brain" / "Getting-started.md")["nodes"] == ["guides"]
+    assert front(v / "brain" / "Software-team-wiki.md")["nodes"] == ["software"]
+    assert front(v / "brain" / "Scratch.md")["nodes"] == ["workflows"]       # the source's node
+    assert front(v / "brain" / "workflows.md")["node"] is True
+    assert project.load(brain_dir).source(source["id"])["place"]["Guides/"] == "workflows/guides"
+
+
 def test_flatten_dry_run_changes_nothing(brain_dir, wiki):
     folder_brain(brain_dir, wiki)
     out = flat.flatten(project.load(brain_dir), dry_run=True)
