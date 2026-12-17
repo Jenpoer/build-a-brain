@@ -146,7 +146,10 @@ def prepare(brain: Brain, src: Path) -> Path:
         # the folder holding everything is "Brain" in the explorer, whatever its page says
         labels = {flat.BRAIN: "Brain", **{f"{flat.BRAIN}/{n['name']}": n["title"] for n in nodes}}
         rank = {f"{flat.BRAIN}/{n['name']}": i for i, n in enumerate(nodes)}
-        data["flat"] = flat.site_data(brain)
+        sidebar = str(brain.config.get("sidebar") or "nodes")
+        if sidebar not in ("nodes", "directories"):
+            raise BrainError(f"sidebar: {sidebar!r} in brain.yml: use nodes (the default) or directories")
+        data["flat"] = {**flat.site_data(brain), "sidebar": sidebar}
         data["graph"] = {"links": bool((brain.config.get("graph") or {}).get("links", True))}
     elif nodes:
         # The home graph groups pages by head node, in brain.yml's order, named by title.

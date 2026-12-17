@@ -139,7 +139,7 @@ def test_raw_holds_attachments_and_files_to_harvest(brain_dir, wiki):
     (v / "private" / "draft-results.xlsx").write_bytes(b"xlsx")
     structure.refresh(project.load(brain_dir))
     tasks = (brain_dir / "knowledge" / "tasks.md").read_text()
-    assert "`private/draft-results.xlsx` **(private" in tasks.split("## Files to harvest")[1].split("##")[0]
+    assert "`private/draft-results.xlsx` -> `private/draft-results.md` **(private" in tasks.split("## Files to harvest")[1].split("##")[0]
     assert "draft-results" not in project.git(brain_dir, "status", "--porcelain", "-uall").stdout
     (v / "private" / "Draft-results.md").write_text(
         "---\ntitle: Draft results\nprivate: true\nharvested_from: private/draft-results.xlsx\n---\n\nSummary.\n")
@@ -433,3 +433,38 @@ def test_a_changed_harvested_file_is_listed_until_its_note_is_updated(brain_dir,
     assert "report.pdf" in again()                        # still listed until the note changes
     note.write_text(note.read_text(encoding="utf-8").replace("value 1", "value 2"), encoding="utf-8")
     assert "report.pdf" not in again()
+
+
+def test_notes_follow_raw_folders_and_folders_never_change_nodes(brain_dir, wiki):
+    import json
+    from brain.cli import main
+    flattened(brain_dir, wiki)
+    v = brain_dir / "vault"
+    (v / "raw" / "project_1" / "source_files").mkdir(parents=True)
+    (v / "raw" / "project_1" / "source_files" / "report.pdf").write_bytes(b"%PDF-1.4")
+    structure.refresh(project.load(brain_dir))
+    tasks = (brain_dir / "knowledge" / "tasks.md").read_text(encoding="utf-8")
+    assert "`raw/project_1/source_files/report.pdf` -> `brain/project_1/source_files/report.md`" in tasks
+    # the note, in that folder: in Guides by its front matter, not by its folder
+    note = v / "brain" / "project_1" / "source_files" / "report.md"
+    note.parent.mkdir(parents=True)
+    note.write_text("---\ntitle: Report\nharvested_from: raw/project_1/source_files/report.pdf\n"
+                    "nodes: [Guides]\n---\n\nSummary.\n", encoding="utf-8")
+    structure.refresh(project.load(brain_dir))
+    assert "[Report](brain/project_1/source_files/report.md)" in (v / "brain" / "Guides.md").read_text(encoding="utf-8")
+    data = flat.site_data(project.load(brain_dir))
+    assert data["pages"]["brain/project_1/source_files/report"]["cluster"] == "workflows"
+    assert main(["--root", str(brain_dir), "move", "report", "--to", "software"]) == 0
+    assert front(note)["nodes"] == ["software"]
+    # sidebar: nodes by default; directories when brain.yml says so
+    b = project.load(brain_dir)
+    dest = site.prepare(b, site.template())
+    assert json.loads((dest / "kb-explorer.json").read_text())["flat"]["sidebar"] == "nodes"
+    b.config["sidebar"] = "directories"
+    b.save_config()
+    dest = site.prepare(project.load(brain_dir), site.template())
+    assert json.loads((dest / "kb-explorer.json").read_text())["flat"]["sidebar"] == "directories"
+    b.config["sidebar"] = "folders"
+    b.save_config()
+    with pytest.raises(BrainError, match="nodes .* or directories"):
+        site.prepare(project.load(brain_dir), site.template())

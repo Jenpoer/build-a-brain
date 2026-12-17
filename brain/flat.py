@@ -458,7 +458,7 @@ def find_pages(brain: Brain, names: list[str]) -> list[str]:
     (e.g. "Convergence-*"). Case does not matter."""
     import fnmatch
     pages = sorted(p.relative_to(brain.vault).as_posix() for folder in (BRAIN, PRIVATE)
-                   if (brain.vault / folder).is_dir() for p in (brain.vault / folder).glob("*.md"))
+                   if (brain.vault / folder).is_dir() for p in (brain.vault / folder).rglob("*.md"))
     out = []
     for name in names:
         n = name.replace("\\", "/").strip("/").removeprefix("vault/")
@@ -1016,6 +1016,19 @@ def harvest_changes(brain: Brain, texts: dict[str, str]) -> list[str]:
     return out
 
 
+def note_path(file: str, taken: set[str]) -> str:
+    """Where a harvested file's note goes: the same tree, under vault/brain/ for vault/raw/
+    (raw/project_1/report.pdf -> brain/project_1/report.md), or beside it in vault/private/.
+    Folders under vault/brain/ are only for finding files: nodes come from front matter."""
+    top, _, rest = file.partition("/")
+    base = posixpath.splitext(rest)[0]
+    folder = BRAIN if top == FILES else top
+    path = f"{folder}/{base}.md"
+    if path in taken:
+        path = f"{folder}/{base}-notes.md"
+    return path
+
+
 def _raw_tasks(brain: Brain) -> tuple[list[str], list[str]]:
     """Files in vault/raw/ that no page uses (no link, no `harvested_from`): documents (PDF,
     spreadsheets, slides) to harvest, and other files (images, scripts) no page uses.
@@ -1042,8 +1055,9 @@ def _raw_tasks(brain: Brain) -> tuple[list[str], list[str]]:
                 used.add(found[0])
     unused = sorted(f for f in all_files if f.startswith(FILES + "/") and f not in used
                     and not posixpath.basename(f).startswith("."))
-    docs = [f"- `{f}`" for f in unused if posixpath.splitext(f)[1].lower() in DOCUMENTS]
-    docs += [f"- `{f}` **(private: write the note in vault/{PRIVATE}/ with `private: true`)**"
+    docs = [f"- `{f}` -> `{note_path(f, all_files)}`" for f in unused
+            if posixpath.splitext(f)[1].lower() in DOCUMENTS]
+    docs += [f"- `{f}` -> `{note_path(f, all_files)}` **(private: `private: true`)**"
              for f in sorted(all_files) if f.startswith(PRIVATE + "/") and f not in used
              and posixpath.splitext(f)[1].lower() in DOCUMENTS]
     other = [f"- `{f}`" for f in unused if posixpath.splitext(f)[1].lower() not in DOCUMENTS]
@@ -1062,8 +1076,10 @@ def _tasks_page(tasks: dict[str, list[str]]) -> str:
         "harvest again": ("Files to harvest again", "Files that changed since their note was written. Update "
                           "each note (summary, key values) from the new file; `brain update` then stops listing it."),
         "to harvest": ("Files to harvest", f"Documents in vault/{FILES}/ that no page uses yet. For each, "
-                       "write a note page with `harvested_from: <path>` and `nodes` in its front matter, a "
-                       "link to the file, a summary and key values with page references."),
+                       "write a note page at the path after `->` (it follows the file's folders), with "
+                       "`harvested_from: <path>` and `nodes` in its front matter, a link to the file, a "
+                       "summary and key values with page references. Folders under vault/brain/ are only "
+                       "for finding files: nodes come from front matter."),
         "unknown nodes": ("Unknown nodes", "Names used in `nodes` or `part_of` that no node page has. Fix the "
                           "name, or make the node: a page in vault/brain/ with that name and `node: true`."),
         "deleted upstream": ("Deleted in the source", "Pages their wiki or repository deleted. Decide with the "
@@ -1194,10 +1210,13 @@ When asked to update the brain:
      sits under>]` and a short description, and add its name to its pages' `nodes`.
    - **Files to harvest again**: the file changed since its note was written: update the
      note's summary and key values from the new file.
-   - **Files to harvest**: for each document in `vault/raw/`, write a note page. Front
-     matter: `title`, `harvested_from: raw/<file>`, `nodes`. For a document in
-     `vault/private/`, write the note in `vault/private/` too, with `private: true` and
-     `harvested_from: private/<file>`: it stays on the person's computer. Body: a link to the file,
+   - **Files to harvest**: for each document, write a note page at the path given after
+     `->` (it follows the file's folders: `raw/project_1/report.pdf` ->
+     `brain/project_1/report.md`). Folders under `vault/brain/` only help people find
+     files; the note's place in the brain comes from its `nodes`. Front matter: `title`,
+     `harvested_from: raw/<file>`, `nodes`. For a document in `vault/private/`, the note
+     goes in `vault/private/` too, with `private: true` and `harvested_from:
+     private/<file>`: it stays on the person's computer. Body: a link to the file,
      a short summary, and key values, each with the page it is on. Quote numbers exactly.
    - **Unknown nodes**: fix the name or make the node.
    - **Deleted in the source**: ask the person whether each page was wrong (remove it with
