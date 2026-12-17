@@ -202,14 +202,22 @@ def test_changing_node_and_place_in_brain_yml_moves_pages(brain_dir, wiki):
     v = brain_dir / "vault"
     b = project.load(brain_dir)
     source = b.config["sources"][0]
-    source["place"] = {"Guides/": "workflows/howtos"}
+    source["place"] = {"Notes/": "workflows/howtos", "Guides/": "software"}
     source["node"] = "software"
     b.save_config()
     structure.refresh(project.load(brain_dir))
-    assert front(v / "brain" / "Getting-started.md")["nodes"] == ["howtos"]
+    assert front(v / "brain" / "Meeting-notes.md")["nodes"] == ["howtos"]   # was in no node
     assert front(v / "brain" / "howtos.md")["part_of"] == ["workflows"]
     assert front(v / "brain" / "Scratch.md")["nodes"] == ["software"]
-    # a page someone placed keeps its node when the rules change again
+    # filed by hand in a folder before flattening: keeps its node
+    assert front(v / "brain" / "Getting-started.md")["nodes"] == ["Guides"]
+    # change the rules again: the pages they placed follow
+    b = project.load(brain_dir)
+    b.config["sources"][0]["place"] = {"Notes/": "materials/minutes"}
+    b.save_config()
+    structure.refresh(project.load(brain_dir))
+    assert front(v / "brain" / "Meeting-notes.md")["nodes"] == ["minutes"]
+    # a page someone placed keeps its node when the rules change
     main(["--root", str(brain_dir), "move", "Scratch", "--to", "materials"])
     b = project.load(brain_dir)
     b.config["sources"][0]["node"] = "workflows"

@@ -308,12 +308,6 @@ def flatten(brain: Brain, *, dry_run: bool = False) -> list[str]:
         new = set_front(text, **keys)
         if new != text:
             (brain.vault / path).write_text(new, encoding="utf-8", newline="\n")
-    # nodes given by folders count as given by brain (not by a person): brain.yml rules
-    # written later move these pages
-    ruled = brain.lock.get("ruled") if isinstance(brain.lock.get("ruled"), dict) else {}
-    ruled.update(member)
-    brain.lock["ruled"] = ruled
-    brain.save_lock()
     # notes on harvested files point at where the file is now (sources/x -> raw/x)
     for path in (p for p in mapping.values() if p.endswith(".md")):
         text = _read(brain, path)
@@ -335,6 +329,11 @@ def flatten(brain: Brain, *, dry_run: bool = False) -> list[str]:
             target = str(to).strip("/")
             if target in folder_node:
                 rules[pattern] = folder_node[target]
+        # `node: software` put a source's pages in nodes/software/<its folder>/: that folder's node
+        if source.get("node"):
+            inner = f"{structure.NODES}/{source['node']}/{posixpath.basename(str(source.get('folder', '')).rstrip('/'))}"
+            if inner in folder_node:
+                source["node"] = folder_node[inner]
     brain.config["layout"] = "flat"
     structure._order_config(brain)
     brain.save_config()
