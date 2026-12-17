@@ -85,6 +85,12 @@ def _update(args) -> int:
     if not args.new_only:
         for line in structure.refresh(project.load(args.root), dry_run=args.dry_run):
             print(line)
+    from brain import flat
+    b = project.load(args.root)
+    if structure.head_nodes(b) and not flat.is_flat(b):
+        print("\nThis brain is organised by folders (vault/nodes/...). Brains are now flat: every page "
+              "in vault/brain/, in nodes by its front matter. Convert it once with `brain flatten --dry-run`, "
+              "then `brain flatten` (`brain undo` reverts it).")
     return 1 if failed else 0
 
 
