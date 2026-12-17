@@ -55,10 +55,15 @@ def test_carry_keys_keeps_nodes_on_refresh():
 
 
 def test_names_are_unique_without_case():
-    names = flat.Names(["brain/Defects.md"])
-    assert names.page("nodes/workflows/DFT/Defects.md") == "brain/Defects-DFT.md"
-    assert names.page("nodes/materials/FePt/defects.md") == "brain/defects-FePt.md"
+    names = flat.Names(["brain/Defects.md", "brain/theory.md"])
+    # taken: the title; title taken too: "<node> - <title>"
+    assert names.page("nodes/materials/Ferroelectrics/Theory.md", title="Ferroelectricity and recording",
+                      node="Ferroelectrics") == "brain/Ferroelectricity-and-recording.md"
+    assert names.page("nodes/workflows/DFT/Defects.md", title="Defects", node="DFT") == "brain/DFT - Defects.md"
+    assert names.page("nodes/materials/FePt/defects.md") == "brain/FePt - defects.md"
     assert names.page("nodes/materials/FePt/index.md") == "brain/FePt.md"
+    assert names.page("x/Odd.md", title="Odd") == "brain/Odd.md"
+    assert names.page("y/Odd.md", title="A: odd / page?") == "brain/A-odd-page.md"
     assert names.file("nodes/materials/FePt/files/image.png") == "raw/image.png"
     assert names.file("nodes/workflows/DFT/files/image.png") == "raw/DFT-image.png"
 
@@ -75,8 +80,8 @@ def test_flatten_turns_folders_into_nodes_and_links_follow(brain_dir, wiki):
     guides = front(v / "brain" / "Guides.md")
     assert guides["node"] is True and guides["part_of"] == ["workflows"]
     assert front(v / "brain" / "Getting-started.md")["nodes"] == ["Guides"]
-    # the head node page brain/software.md has its name (without case): the page gets a longer one
-    assert front(v / "brain" / "Software-2.md")["nodes"] == ["software"]
+    # brain/software.md (the head node) has its name and title, without case: "<node> - <title>"
+    assert front(v / "brain" / "software - Software.md")["nodes"] == ["software"]
     # pages left in the source's folder are loose: in no node
     assert "nodes" not in front(v / "brain" / "Scratch.md")
     text = (v / "brain" / "Getting-started.md").read_text()
@@ -104,7 +109,7 @@ def test_flatten_a_brain_made_before_head_nodes(brain_dir, wiki):
     v = brain_dir / "vault"
     assert front(v / "brain" / "guides.md") == {"title": "guides", "node": True, "part_of": ["workflows"]}
     assert front(v / "brain" / "Getting-started.md")["nodes"] == ["guides"]
-    assert front(v / "brain" / "Software-team-wiki.md")["nodes"] == ["software"]
+    assert front(v / "brain" / "team-wiki - Software.md")["nodes"] == ["software"]
     assert front(v / "brain" / "Scratch.md")["nodes"] == ["workflows"]       # the source's node
     assert front(v / "brain" / "workflows.md")["node"] is True
     assert project.load(brain_dir).source(source["id"])["place"]["Guides/"] == "workflows/guides"
@@ -224,7 +229,7 @@ def test_changing_node_and_place_in_brain_yml_moves_pages(brain_dir, wiki):
     b.save_config()
     structure.refresh(project.load(brain_dir))
     assert front(v / "brain" / "Scratch.md")["nodes"] == ["materials"]
-    assert front(v / "brain" / "Workflows-team-wiki.md")["nodes"] == ["workflows"]
+    assert front(v / "brain" / "team-wiki - Workflows.md")["nodes"] == ["workflows"]
 
 
 def test_deleting_a_node_takes_it_out_of_its_pages(brain_dir, wiki):
@@ -313,7 +318,7 @@ def test_refresh_lists_pages_in_their_nodes(brain_dir, wiki):
     assert "[Guides](brain/Guides.md)" in workflows
     guides = (v / "brain" / "Guides.md").read_text()
     assert "[Getting started](brain/Getting-started.md)" in guides
-    assert "[Software](brain/Software-2.md)" in (v / "brain" / "software.md").read_text()
+    assert "[Software](<brain/software - Software.md>)" in (v / "brain" / "software.md").read_text()
     contents = (v / "contents" / "index.md").read_text()
     assert "[Workflows](brain/workflows.md)" in contents
     assert "[Workflows](brain/workflows.md)" in (v / "brain" / "index.md").read_text()

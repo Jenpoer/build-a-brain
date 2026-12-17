@@ -80,6 +80,12 @@ def node_path(name: str) -> str:
 # ------------------------------------------------------------------ names
 
 
+def _safe_name(title: str) -> str:
+    """A title as a file name: characters Windows, links or the site cannot take left out."""
+    name = re.sub(r'[\\/:*?"<>|#^\[\]]', "", str(title))
+    return re.sub(r"\s+", " ", name).strip(" .")
+
+
 class Names:
     """Unique paths in the flat folders. Names are compared without case, because the
     brain is used on Windows and macOS too."""
@@ -108,16 +114,27 @@ class Names:
         self.reserve(path)
         return path
 
-    def page(self, rel: str) -> str:
-        """vault/brain/<name>.md for a page now at `rel` (or planned there by an import):
-        its own name, a folder page (index.md) its folder's name; on a clash the name of
-        the folder above it is added."""
+    def page(self, rel: str, title: str | None = None, node: str | None = None) -> str:
+        """vault/brain/<name>.md for a page now at `rel` (or planned there by an import), the
+        first name that is free: its own file name (a folder page, index.md, its folder's
+        name); else its title (Ferroelectricity-and-recording.md); else "<node> - <title>.md"
+        (DFT - Convergence testing.md), the node being the one it goes in (else its folder)."""
         parts = rel.split("/")
         name = parts[-1][:-3] if parts[-1].lower().endswith(".md") else parts[-1]
         folders = [p for p in parts[:-1] if p not in ("nodes", BRAIN)]
         if name.lower() == "index":
             name = folders.pop() if folders else "home"
-        return self.claim(BRAIN, name, ".md", list(reversed(folders)))
+        label = _safe_name(title or "") or name
+        cands = [name, label.replace(" ", "-")]
+        prefix = node or (folders[-1] if folders else "")
+        if prefix:
+            cands.append(f"{prefix} - {label}")
+        for cand in cands:
+            path = f"{BRAIN}/{cand}.md"
+            if self.free(path):
+                self.reserve(path)
+                return path
+        return self.claim(BRAIN, cands[-1], ".md", [])
 
     def file(self, rel: str) -> str:
         """vault/raw/<name> for a file that is not a page; on a clash the folder above it is added
@@ -260,7 +277,7 @@ def flatten(brain: Brain, *, dry_run: bool = False) -> list[str]:
                     created[path] = next(n["title"] for n in heads if n["name"] == parts[1])
                 continue
         parent = folder_node.get(posixpath.dirname(d))
-        path = names.page(f"{d}/index.md")
+        path = names.page(f"{d}/index.md", title=_file_title(brain, f"{d}/index.md"), node=parent)
         name = stem(path)
         folder_node[d] = name
         node_front[path] = {"node": True, "part_of": [parent] if parent else None}
@@ -278,11 +295,11 @@ def flatten(brain: Brain, *, dry_run: bool = False) -> list[str]:
         if not f.endswith(".md"):
             mapping[f] = names.file(f)
             continue
-        dest = names.page(f)
-        mapping[f] = dest
         d = posixpath.dirname(f)
         while d and d not in folder_node:
             d = posixpath.dirname(d)
+        dest = names.page(f, title=_file_title(brain, f), node=folder_node.get(d))
+        mapping[f] = dest
         if d:
             member[dest] = [folder_node[d]]
 
@@ -381,16 +398,21 @@ def rule_nodes(source: dict, origin: str) -> list[str]:
 
 
 def place_new(brain: Brain, source: dict, planned: str, origin: str, files: dict[str, dict],
-              names: Names) -> tuple[str, str, list[str]]:
+              names: Names, data: bytes | None = None) -> tuple[str, str, list[str]]:
     """Where a page or file new in a source goes in a flat brain, why, and its nodes: a
     `place` rule, else the nodes of the pages beside it in the source, else the source's
-    `node`, else none (a loose page, which is fine)."""
+    `node`, else none (a loose page, which is fine). `data`: the page, for its title."""
     if not planned.endswith(".md"):
         return names.file(planned), "file", []
-    dest = names.page(planned)
+    nodes, why = _new_nodes(brain, source, origin, files)
+    title = str(split_front_matter(data.decode("utf-8", errors="replace"))[0].get("title") or "") if data else None
+    return names.page(planned, title=title, node=nodes[0] if nodes else None), why, nodes
+
+
+def _new_nodes(brain: Brain, source: dict, origin: str, files: dict[str, dict]) -> tuple[list[str], str]:
     nodes = rule_nodes(source, origin)
     if nodes:
-        return dest, "rule", nodes
+        return nodes, "rule"
     odir = posixpath.dirname(origin)
     sibling = set()
     for rel, record in files.items():
@@ -399,10 +421,18 @@ def place_new(brain: Brain, source: dict, planned: str, origin: str, files: dict
             front, _ = split_front_matter(_read(brain, rel))
             sibling.add(tuple(as_list(front.get("nodes"))))
     if len(sibling) == 1 and next(iter(sibling)):
-        return dest, "next to the pages beside it", list(next(iter(sibling)))
+        return list(next(iter(sibling))), "next to the pages beside it"
     if source.get("node"):
-        return dest, "the source's node", [str(source["node"])]
-    return dest, "loose", []
+        return [str(source["node"])], "the source's node"
+    return [], "loose"
+
+
+def _file_title(brain: Brain, rel: str) -> str | None:
+    path = brain.vault / rel
+    if not path.is_file():
+        return None
+    front, _ = split_front_matter(path.read_text(encoding="utf-8", errors="replace"))
+    return str(front["title"]) if front.get("title") else None
 
 
 def remember_placed(brain: Brain, placed: dict[str, list[str]]) -> None:

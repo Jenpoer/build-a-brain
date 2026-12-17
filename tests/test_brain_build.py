@@ -271,7 +271,7 @@ def test_build_a_head_node_brain_from_a_recipe(tmp_path, wiki, app_repo):
     assert front("brain/workflows.md")["node"] is True
     assert front("brain/Getting-started.md")["nodes"] == ["guides"]                  # place rule
     assert front("brain/guides.md") == {"title": "guides", "node": True, "part_of": ["workflows"]}
-    assert "nodes" not in front("brain/Software-proj.md")                            # no rule: loose
+    assert "nodes" not in front("brain/proj - Software.md")                            # no rule: loose
     assert front("brain/usage.md")["nodes"] == ["software"]                          # node
     assert not (v / "nodes").exists() and not (v / "inbox").exists()
     tool = next(s for s in b.sources() if s["url"] == str(app_repo))

@@ -456,7 +456,8 @@ def _add_flat(brain: Brain, url: str, *, sid, folder, label, branch, wiki_urls, 
     names = flat.Names(moves._files(brain))
     dest, nodes_for = {}, {}
     for planned in sorted(plan.files, key=lambda p: (not p.endswith(".md"), p)):
-        d, _why, nodes = flat.place_new(brain, source, planned, plan.origin[planned], {}, names)
+        d, _why, nodes = flat.place_new(brain, source, planned, plan.origin[planned], {}, names,
+                                         plan.files[planned])
         dest[planned], nodes_for[planned] = d, nodes
     pages = sum(p.endswith(".md") for p in plan.files)
     summary = (f"{sid}: {pages} pages and {len(plan.files) - pages} files from {url} "
@@ -620,7 +621,7 @@ def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = Fa
         if origin in where:
             current[planned] = where[origin]
         elif flat_brain:
-            dest, why, nodes = flat.place_new(brain, source, planned, origin, files, names)
+            dest, why, nodes = flat.place_new(brain, source, planned, origin, files, names, plan.files[planned])
             current[planned], new_nodes[planned] = dest, nodes
             new_files.append((planned, dest))
             if why not in ("file", "loose"):
