@@ -24,6 +24,7 @@ import Comments from "./Comments"
 import Flex from "./Flex"
 import ConditionalRender from "./ConditionalRender"
 import BrainHome from "./BrainHome"
+import Bookmark from "./Bookmark"
 import TopNav from "./TopNav"
 import DatasetDashboard from "./DatasetDashboard"
 
@@ -54,6 +55,7 @@ export {
   Flex,
   ConditionalRender,
   BrainHome,
+  Bookmark,
   TopNav,
   DatasetDashboard,
 }

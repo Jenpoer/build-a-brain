@@ -18,6 +18,15 @@ export interface BrainHomeOptions {
   suggestions: string[]
   /** A flat brain: whether lines for links written in pages are drawn (`graph.links`). */
   graph?: { links: boolean }
+  /** The buttons for each head node (cluster) under the graph. */
+  legend?: boolean
+  /** The line counting pages and connections. */
+  stats?: boolean
+  /** Rows of links under the search box, from each reader's browser: "bookmarks" (starred
+   * pages), "recent" (last visited), "frequent" (most visited), in this order. */
+  shortcuts?: Array<"bookmarks" | "recent" | "frequent">
+  /** How many pages each shortcut row shows. */
+  shortcutCount?: number
 }
 
 const defaultOptions: BrainHomeOptions = {
@@ -25,11 +34,21 @@ const defaultOptions: BrainHomeOptions = {
   rank: {},
   suggestions: [],
   graph: { links: true },
+  legend: true,
+  stats: true,
+  shortcuts: ["bookmarks", "recent"],
+  shortcutCount: 6,
 }
 
 export default ((userOpts?: Partial<BrainHomeOptions>) => {
   const opts = { ...defaultOptions, ...userOpts }
-  const cfg = JSON.stringify({ labels: opts.labels, rank: opts.rank, graph: opts.graph ?? { links: true } })
+  const cfg = JSON.stringify({
+    labels: opts.labels,
+    rank: opts.rank,
+    graph: opts.graph ?? { links: true },
+    shortcuts: opts.shortcuts ?? [],
+    shortcutCount: opts.shortcutCount ?? 6,
+  })
 
   const BrainHome: QuartzComponent = ({ displayClass }: QuartzComponentProps) => {
     return (
@@ -112,8 +131,8 @@ export default ((userOpts?: Partial<BrainHomeOptions>) => {
           <aside class="brain-detail" hidden aria-live="polite"></aside>
         </div>
 
-        <div class="brain-legend" aria-label="Wiki folders"></div>
-        <p class="brain-caveat">
+        <div class="brain-legend" aria-label="Wiki folders" hidden={opts.legend === false}></div>
+        <p class="brain-caveat" hidden={opts.stats === false}>
           <span class="brain-stats"></span>
         </p>
 
@@ -156,6 +175,7 @@ export default ((userOpts?: Partial<BrainHomeOptions>) => {
           </div>
         )}
 
+        <div class="brain-shortcuts"></div>
         <div class="brain-results" aria-live="polite"></div>
       </section>
     )

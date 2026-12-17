@@ -663,6 +663,8 @@ def ensure_pages(brain: Brain) -> list[str]:
             out.append(f"{rel} written")
     _ignore(brain, structure.TASKS, "Written by `brain update`")
     _ignore(brain, f"vault/{PRIVATE}/", "Private notes: on this computer only (`brain share` publishes one)")
+    from brain import site
+    out += site.ensure_site_files(brain)
     return out
 
 

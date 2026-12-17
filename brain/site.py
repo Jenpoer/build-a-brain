@@ -23,6 +23,78 @@ from brain.project import Brain, BrainError
 
 SKIP = {"node_modules", "public", "docs", ".quartz-cache", "kb-explorer.json", ".github"}
 
+# The brain's own site files (site/ in the brain, or `site_folder:` in brain.yml): its copy
+# of the template files people change, used instead of the template's when they differ.
+# name in site/ -> path in the template
+SITE_FILES = {"quartz.config.ts": "quartz.config.ts", "quartz.layout.ts": "quartz.layout.ts",
+              "custom.scss": "quartz/styles/custom.scss"}
+SITE_DIR = "site"
+
+
+def site_dir(brain: Brain) -> Path:
+    folder = brain.config.get("site_folder")
+    return (brain.root / str(folder)).resolve() if folder else brain.root / SITE_DIR
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()[:16]
+
+
+def ensure_site_files(brain: Brain, src: Path | None = None) -> list[str]:
+    """Give the brain its site/ folder with the template files people change. A file the
+    brain never changed (still the default brain wrote) is refreshed when the template
+    changes, so brains keep up with build-a-brain; a changed file is the brain's own.
+    A folder set with `site_folder:` in brain.yml is the user's: nothing is written there."""
+    if brain.config.get("site_folder"):
+        return []
+    src = src or template()
+    folder = brain.root / SITE_DIR
+    written = brain.lock.get("site_files") if isinstance(brain.lock.get("site_files"), dict) else {}
+    out = []
+    for name, rel in SITE_FILES.items():
+        default = (src / rel).read_bytes()
+        path = folder / name
+        if path.is_file():
+            mine = _sha(path.read_bytes())
+            if mine == _sha(default) or mine != written.get(name):
+                continue  # up to date, or the brain's own version
+        folder.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(default.replace(b"\r\n", b"\n"))
+        out.append(f"{SITE_DIR}/{name} {'updated' if name in written else 'written'} (the default; edit it or "
+                   f"`brain site --customize <file>`)")
+        written[name] = _sha(default)
+    if out:
+        brain.lock["site_files"] = written
+        brain.save_lock()
+    return out
+
+
+def customize(brain: Brain, files: list[str]) -> list[str]:
+    """Put downloaded site files into the brain's site folder: a .scss or .css file becomes
+    custom.scss (where Quartz themes go), *config.ts quartz.config.ts, *layout.ts
+    quartz.layout.ts."""
+    folder = site_dir(brain)
+    out = []
+    for f in files:
+        path = Path(f).expanduser()
+        if not path.is_file():
+            raise BrainError(f"{f}: no such file")
+        low = path.name.lower()
+        name = ("custom.scss" if low.endswith((".scss", ".css")) else "quartz.config.ts" if low.endswith("config.ts")
+                else "quartz.layout.ts" if low.endswith("layout.ts")
+                else f"logo{path.suffix.lower()}" if low.endswith((".svg", ".png")) else None)
+        if name is None:
+            raise BrainError(f"{path.name}: give a .scss or .css file (styles), a quartz.config.ts, a "
+                             f"quartz.layout.ts, or a logo (.svg or .png)")
+        folder.mkdir(parents=True, exist_ok=True)
+        if name.startswith("logo."):
+            for old in folder.glob("logo.*"):
+                old.unlink()
+        shutil.copyfile(path, folder / name)
+        out.append(f"{path} -> {folder.relative_to(brain.root) if folder.is_relative_to(brain.root) else folder}"
+                   f"/{name}")
+    return out + ["`brain site --serve` to see it; `brain sync` to publish it."]
+
 
 def template() -> Path:
     env = os.environ.get("BRAIN_QUARTZ")
@@ -93,6 +165,20 @@ def prepare(brain: Brain, src: Path) -> Path:
         else:
             shutil.copy2(item, dest / item.name)
 
+    # The brain's own site files, where they differ from the template's.
+    ensure_site_files(brain, src)
+    own = site_dir(brain)
+    for name, rel in SITE_FILES.items():
+        mine = own / name
+        if mine.is_file() and _sha(mine.read_bytes()) != _sha((src / rel).read_bytes()):
+            shutil.copyfile(mine, dest / rel)
+            print(f"Using {mine.relative_to(brain.root) if mine.is_relative_to(brain.root) else mine}", flush=True)
+    for ext in ("svg", "png"):   # the brain's own logo, top left
+        logo = own / f"logo.{ext}"
+        if logo.is_file():
+            shutil.copyfile(logo, dest / "quartz" / "static" / f"logo.{ext}")
+            break
+
     config = (dest / "quartz.config.ts").read_text(encoding="utf-8")
     config = _set(config, "pageTitle", json.dumps(brain.title))
     config = _set(config, "pageTitleSuffix", json.dumps(f" | {brain.title}"))
@@ -110,15 +196,17 @@ def prepare(brain: Brain, src: Path) -> Path:
 
     layout = (dest / "quartz.layout.ts").read_text(encoding="utf-8")
     tabs = ",\n".join(f"    {{ label: {json.dumps(t['label'])}, slug: {json.dumps(t['slug'])}, "
-                      f"match: {json.dumps(t['match'])} }}" for t in tabs_for(brain))
+                      f"match: {json.dumps(t['match'])}"
+                      + (f", node: {json.dumps(t['node'])}" if t.get("node") else "") + " }"
+                      for t in tabs_for(brain))
     layout, n = re.subn(r"tabs:\s*\[.*?\n  \],", f"tabs: [\n{tabs},\n  ],", layout, count=1, flags=re.S)
     if n != 1:
-        raise BrainError("could not find the top-bar tabs in quartz.layout.ts")
+        _note("the top-bar tabs")
     words = [str(w) for w in brain.config.get("search_suggestions") or []]
     layout, n = re.subn(r"suggestions:\s*\[[^\]]*\]", lambda m: f"suggestions: {json.dumps(words)}",
                         layout, count=1)
     if n != 1:
-        raise BrainError("could not find the search suggestions in quartz.layout.ts")
+        _note("the search suggestions")
     (dest / "quartz.layout.ts").write_text(layout, encoding="utf-8", newline="\n")
 
     db = structure.database_dir(brain)
@@ -134,7 +222,8 @@ def prepare(brain: Brain, src: Path) -> Path:
             path = dest / rel
             text = path.read_text(encoding="utf-8")
             if old not in text:
-                raise BrainError(f"could not point the dashboard at vault/{db}/ ({rel})")
+                _note(f"the Database dashboard's folder ({rel})")
+                continue
             path.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
     labels = {s["folder"]: s.get("label") or s["folder"] for s in brain.sources()}
     rank = {name: i for i, name in enumerate(_top_folders(brain))}
@@ -165,6 +254,8 @@ def tabs_for(brain: Brain) -> list[dict]:
     head nodes has three tabs: Brain (the home page and every head node: they are one
     brain), Guide and Database."""
     from brain import structure
+    if brain.config.get("tabs"):
+        return _own_tabs(brain)
     nodes = structure.head_nodes(brain)
     tabs = [{"label": "Brain", "slug": "index", "match": ["index"]}]
     if nodes:
@@ -188,6 +279,43 @@ def tabs_for(brain: Brain) -> list[dict]:
     return tabs
 
 
+def _own_tabs(brain: Brain) -> list[dict]:
+    """`tabs:` in brain.yml: each a name and the page it opens (a path in vault/, without
+    .md), e.g. `- Projects: brain/projects`. The Brain tab (index) also covers the pages in
+    vault/brain/ that no other tab claims; a tab for a node covers that node's pages."""
+    from brain import flat, structure
+    out = []
+    for item in brain.config.get("tabs") or []:
+        if isinstance(item, dict) and "label" in item:
+            label, page = item["label"], item.get("page")
+        elif isinstance(item, dict) and len(item) == 1:
+            (label, page), = item.items()
+        else:
+            raise BrainError(f"tabs: {item!r} in brain.yml: write each tab as `- Name: page`, e.g. `- Projects: brain/projects`")
+        page = str(page or "").strip().strip("/").removeprefix("vault/").removesuffix(".md")
+        if (brain.vault / f"{page}.md").is_file():
+            slug = page
+        elif (brain.vault / page / "index.md").is_file():
+            slug = f"{page}/index"
+        else:
+            raise BrainError(f"tabs: no page `{page}` in vault/ for the tab `{label}`")
+        if slug == "index":
+            match = ["index"] + ([f"{flat.BRAIN}/", f"{flat.PRIVATE}/"] if flat.is_flat(brain) else [])
+        elif slug.endswith("/index"):
+            match = [slug[:-len("index")]]
+        else:
+            match = [slug]
+        tab = {"label": str(label), "slug": slug, "match": match}
+        if flat.is_flat(brain) and slug.startswith(flat.BRAIN + "/"):
+            from brain.pages import split_front_matter
+            front, _ = split_front_matter((brain.vault / f"{page}.md").read_text(encoding="utf-8"))
+            heads = {n["name"] for n in structure.head_nodes(brain)}
+            if front.get("node") is True or flat.stem(f"{page}.md") in heads:
+                tab["node"] = slug
+        out.append(tab)
+    return out
+
+
 def _top_folders(brain: Brain) -> list[str]:
     if not brain.vault.is_dir():
         return []
@@ -198,8 +326,14 @@ def _top_folders(brain: Brain) -> list[str]:
 def _set(text: str, key: str, value: str) -> str:
     new, n = re.subn(rf'({key}:\s*)"[^"\n]*"', lambda m: m.group(1) + value, text, count=1)
     if n != 1:
-        raise BrainError(f"could not set {key} in quartz.config.ts")
+        _note(f"{key} in quartz.config.ts")
     return new
+
+
+def _note(what: str) -> None:
+    """A site file without the line brain adjusts (a user's own file): build without it."""
+    print(f"NOTE    could not set {what}: the site file does not have the usual line; "
+          "building without it", flush=True)
 
 
 def _node_modules(src: Path, dest: Path) -> None:

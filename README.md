@@ -19,6 +19,7 @@ Nothing has to be filed. See [A flat brain](#a-flat-brain).
 - [Walkthrough: from nothing to a published brain](#walkthrough-from-nothing-to-a-published-brain)
 - [A flat brain](#a-flat-brain): pages, nodes and private notes, with examples
 - [If your brain is organised in folders](#if-your-brain-is-organised-in-folders)
+- [Customising your brain](#customising-your-brain): tabs, logo, theme, home page, what each index.md is
 - [When something goes wrong](#when-something-goes-wrong)
 - [Reference](#reference): recipes, commands, publishing by hand, AiiDA, files
 
@@ -601,6 +602,100 @@ meets one. `brain undo` puts everything back at any step.
    nodes where they are one topic.
 
 5. Share it: `brain sync`.
+
+---
+
+## Customising your brain
+
+A brain's content and settings live in two places, both committed with the brain, so the
+published site (built by CI) looks the same as yours:
+
+- **`brain.yml`**: what the brain is: its title, address, head nodes, tabs and a few
+  display choices.
+- **`site/`**: how the site looks. `brain site` and `brain update` create it with
+  build-a-brain's default files; edit them, or replace them with
+  `brain site --customize <file>`.
+
+### In `brain.yml`
+
+| Key | What it changes | Example |
+|---|---|---|
+| `title` | The site's name, top left and in the browser tab | `title: Our team's brain` |
+| `base_url` | Where the site is published, without `https://` | `base_url: my-group.github.io/my-brain` |
+| `head_nodes` | The brain's top-level nodes (see [A flat brain](#a-flat-brain)) | |
+| `tabs` | The tabs in the top bar: how many, their names, their order and the page each opens (a path in `vault/`, without `.md`). Without it: Brain, Contents and Database | see below |
+| `sidebar` | `nodes` (default): the sidebar and breadcrumbs follow nodes; `directories`: the folders under `vault/brain/` | `sidebar: directories` |
+| `graph` | `{links: false}`: the home graph draws reviewed connections and nodes only, not every link | `graph: {links: false}` |
+| `search_suggestions` | Words offered under the home page's search box | `search_suggestions: [setup, results]` |
+| `site_folder` | Use site files kept somewhere else (e.g. shared by several brains) instead of `site/` | `site_folder: ../shared-site` |
+| `publish` | PDFs to share although they look like papers without an open-access licence | `publish: [raw/paper.pdf]` |
+
+```yaml
+tabs:
+  - Brain: index                 # the home page, with the graph
+  - Projects: brain/projects     # a node: this tab is also lit on the pages in it
+  - Contents: contents/index
+  - Database: database/index
+```
+
+A tab's name can also be changed without `tabs:` by changing the `title:` of the page it
+opens.
+
+### In `site/`
+
+| File | What it changes |
+|---|---|
+| `custom.scss` | Colours, fonts and anything else in CSS. A theme from [quartz-themes](https://github.com/saberzero1/quartz-themes) is a `custom.scss`: `brain site --customize <theme>.scss` |
+| `quartz.config.ts` | Quartz's settings: the `theme` section's colours and fonts, analytics, plugins |
+| `quartz.layout.ts` | What is on each page: the sidebar's search and explorer, the local graph, the table of contents, backlinks, breadcrumbs. Also the top bar and the home page, below |
+| `logo.svg` or `logo.png` | The logo top left (optional; without one, the built-in mark): `brain site --customize logo.png` |
+
+In `site/quartz.layout.ts`:
+
+```ts
+const topNav = Component.TopNav({
+  ...
+  align: "left",                 // where the tabs sit: "left", "center" or "right"
+})
+...
+Component.BrainHome({
+  ...
+  legend: true,                  // the buttons for each head node under the graph
+  stats: true,                   // the line counting pages and connections
+  shortcuts: ["bookmarks", "recent"],   // rows of links under the search box
+})
+```
+
+`shortcuts` can list `"bookmarks"` (pages starred with the ☆ button at the top of each
+page), `"recent"` (the last pages visited) and `"frequent"` (the most visited), in any order,
+or `[]` for none. They come from each reader's own browser: personal, never shared, and
+gone if the browser's data is cleared.
+
+How `site/` behaves:
+
+- Every build uses it: `brain site` on your computer, and CI for the published site.
+- A file you never changed follows build-a-brain: when build-a-brain's default improves,
+  `brain update` or `brain site` updates it. A file you changed is yours and is never
+  overwritten.
+- Delete a file to go back to the default: the next build writes it again.
+- `brain` still fills in the title, the address, the tabs and the node data in your files.
+  If your file has no line for one of them, the build carries on and says what it could
+  not set.
+
+### What each `index.md` is
+
+A folder's `index.md` is that folder's own page: the site serves it at the folder's address,
+and its `title` names the folder in the sidebar and the breadcrumbs. A brain has four:
+
+| Page | What it is |
+|---|---|
+| `vault/index.md` | The home page: the graph, the search box and the shortcuts, opened by the Brain tab. Text you write in it appears under them |
+| `vault/brain/index.md` | The Brain page: the top of the brain in the sidebar, listing the head nodes (written by `brain update`) |
+| `vault/contents/index.md` | The Contents tab's page: a directory of the brain (written by `brain update`); its `title` names the tab, and text above the directory is yours |
+| `vault/database/index.md` | The Database tab's page, with the results dashboard; its `title` names the tab |
+
+Nodes are not `index.md` pages: a node is `vault/brain/<name>.md`. Don't delete the four
+pages above; `brain update` writes the Brain and contents pages again if they are missing.
 
 ---
 

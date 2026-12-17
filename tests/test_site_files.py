@@ -1,0 +1,73 @@
+"""The brain's site/ folder: default template files, --customize, site_folder."""
+
+from brain import project, site
+from brain.cli import main
+from test_brain import brain_dir, wiki  # noqa: F401  (fixtures)
+
+
+def test_new_brains_get_site_files_and_untouched_ones_follow_the_template(brain_dir, tmp_path, monkeypatch):
+    s = brain_dir / "site"
+    assert sorted(p.name for p in s.iterdir()) == ["custom.scss", "quartz.config.ts", "quartz.layout.ts"]
+    assert "site/quartz.layout.ts" in project.git(brain_dir, "ls-files").stdout   # committed with the brain
+    # build-a-brain's template changes: an untouched copy follows it, an edited one stays
+    tpl = tmp_path / "tpl"
+    import shutil
+    shutil.copytree(site.template(), tpl, ignore=shutil.ignore_patterns("node_modules"))
+    (tpl / "quartz" / "styles" / "custom.scss").write_text('@use "./base.scss";\n// newer default\n')
+    (s / "quartz.config.ts").write_text((s / "quartz.config.ts").read_text() + "\n// mine\n")
+    (tpl / "quartz.config.ts").write_text((tpl / "quartz.config.ts").read_text() + "\n// newer\n")
+    out = site.ensure_site_files(project.load(brain_dir), tpl)
+    assert "newer default" in (s / "custom.scss").read_text()
+    assert "// mine" in (s / "quartz.config.ts").read_text() and "// newer" not in (s / "quartz.config.ts").read_text()
+    assert out == ["site/custom.scss updated (the default; edit it or `brain site --customize <file>`)"]
+
+
+def test_site_files_are_used_and_customize_replaces_them(brain_dir, tmp_path, capsys):
+    theme = tmp_path / "my-theme.scss"
+    theme.write_text('@use "./base.scss";\n:root { --secondary: #ff00aa; }\n')
+    assert main(["--root", str(brain_dir), "site", "--customize", str(theme)]) == 0
+    assert "--secondary: #ff00aa" in (brain_dir / "site" / "custom.scss").read_text()
+    b = project.load(brain_dir)
+    dest = site.prepare(b, site.template())
+    assert "--secondary: #ff00aa" in (dest / "quartz" / "styles" / "custom.scss").read_text()
+    # a config without the usual lines still builds: brain notes what it could not set
+    (brain_dir / "site" / "quartz.config.ts").write_text("export default {}\n")
+    capsys.readouterr()
+    dest = site.prepare(project.load(brain_dir), site.template())
+    assert "could not set pageTitle" in capsys.readouterr().out
+    assert (dest / "quartz.config.ts").read_text() == "export default {}\n"
+    assert main(["--root", str(brain_dir), "site", "--customize", str(tmp_path / "nope.txt")]) == 1
+
+
+def test_site_folder_in_brain_yml(brain_dir, tmp_path):
+    shared = tmp_path / "shared-site"
+    shared.mkdir()
+    (shared / "custom.scss").write_text('@use "./base.scss";\n// shared theme\n')
+    b = project.load(brain_dir)
+    b.config["site_folder"] = str(shared)
+    b.save_config()
+    dest = site.prepare(project.load(brain_dir), site.template())
+    assert "shared theme" in (dest / "quartz" / "styles" / "custom.scss").read_text()
+    assert not (shared / "quartz.config.ts").exists()   # a folder of the user's: nothing written there
+
+
+def test_tabs_in_brain_yml(brain_dir, wiki):
+    import pytest
+    from brain.project import BrainError
+    from test_flat import flattened
+    flattened(brain_dir, wiki)
+    b = project.load(brain_dir)
+    b.config["tabs"] = [{"Home": "index"}, {"Methods": "brain/workflows"}, {"Contents": "contents/index"}]
+    b.save_config()
+    tabs = site.tabs_for(project.load(brain_dir))
+    assert [t["label"] for t in tabs] == ["Home", "Methods", "Contents"]
+    assert tabs[0]["match"] == ["index", "brain/", "private/"]
+    assert tabs[1] == {"label": "Methods", "slug": "brain/workflows", "match": ["brain/workflows"],
+                       "node": "brain/workflows"}
+    assert tabs[2]["match"] == ["contents/"]
+    layout = (site.prepare(project.load(brain_dir), site.template()) / "quartz.layout.ts").read_text()
+    assert 'label: "Methods", slug: "brain/workflows", match: ["brain/workflows"], node: "brain/workflows"' in layout
+    b.config["tabs"] = [{"Missing": "brain/nowhere"}]
+    b.save_config()
+    with pytest.raises(BrainError, match="no page `brain/nowhere`"):
+        site.tabs_for(project.load(brain_dir))

@@ -514,3 +514,22 @@ body[data-slug="index"] .page > #quartz-body {
     transition: none !important;
   }
 }
+
+// shortcuts under the search box: bookmarked, recently and most visited pages
+.brain-home .brain-shortcuts {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: 0.6rem 0 0.2rem;
+}
+.brain-home .brain-shortcut-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+.brain-home .brain-shortcut-label {
+  font-size: 0.8rem;
+  color: var(--gray);
+  margin-right: 0.25rem;
+}
