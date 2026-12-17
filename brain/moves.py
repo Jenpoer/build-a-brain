@@ -128,6 +128,38 @@ def _rewrite_page(text: str, page_old: str, page_new: str, mapping: dict[str, st
     return SVG_HREF_RE.sub(href, text)
 
 
+def retarget_links(brain: Brain, mapping: dict[str, str]) -> int:
+    """Point links to vault paths (removed pages) at other addresses, e.g. the page on its
+    source's website. An imported page nobody edited stays "not edited". Returns how many
+    pages changed."""
+    if not mapping:
+        return 0
+    files = _files(brain) | set(mapping)
+    records = _records_by_path(brain)
+    changed = 0
+    for page in sorted(f for f in _files(brain) if f.endswith(".md")):
+        p = brain.vault / page
+        raw = p.read_bytes()
+        text = raw.decode("utf-8", errors="replace")
+        reps = []
+        for t in find_targets(text):
+            if is_external(t.dest) or t.dest.startswith("#"):
+                continue
+            path, anchor = split_anchor(t.dest)
+            found = _resolve(path, posixpath.dirname(page), files)
+            if found and found[0] in mapping:
+                reps.append((t, mapping[found[0]] + anchor))
+        new = _apply(text, reps)
+        if new != text:
+            p.write_text(new, encoding="utf-8", newline="\n")
+            changed += 1
+            if page in records and unedited(raw, records[page][1].get("sha", "")):
+                record = records[page][1]
+                record.setdefault("src", record["sha"])
+                record["sha"] = content_sha(p.read_bytes())
+    return changed
+
+
 def follow_redirects(brain: Brain) -> list[str]:
     """Links (and links in inlined SVG charts) that point at a page's old path, kept as a
     redirect in brain.lock when it moved, are pointed at where the page is now. Run by

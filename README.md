@@ -346,7 +346,8 @@ for `--repo`.
 | See what is waiting | `brain status` |
 
 `brain update` never overwrites a page that was edited in the brain: it lists it
-instead. If two people change the same lines, `brain sync` stops and names the files: fix
+instead. A node's page (`node: true`) is never overwritten either, even if it came from a
+source: its description is the brain's. If two people change the same lines, `brain sync` stops and names the files: fix
 them and run `brain sync` again.
 
 ---
@@ -712,7 +713,7 @@ pages above; `brain update` writes the Brain and contents pages again if they ar
 | `scp` made a file called `user@machine` next to the script | The address had no colon at the end | Delete that file and use `<user>@<machine>:` |
 | The build fails at installing build-a-brain | No access to build-a-brain's repository | Add the `GITHUB_TOKEN` variable (step 6.5), or check the runner's machine can reach github.com |
 | GitLab says the variable "can't be masked" | Older GitLab masks only some characters | Use a classic GitHub token (Tokens (classic), only the `repo` scope, short expiry) |
-| A page you excluded is still in the brain | It was imported before you excluded it | Delete it in `vault/`, then `brain sync`; `brain update` won't bring it back |
+| A page you excluded is still in the brain | It was edited in the brain, so `brain update` kept it | Delete it in `vault/` if you don't want it, then `brain sync`; `brain update` won't bring it back |
 
 ---
 
@@ -755,8 +756,10 @@ also have `branch:`, `label:`, `id:`, `path:` and `exclude:`.
 
 `exclude`: `Page` leaves out one page, `Folder/` a whole folder (a page named like the
 folder stays unless listed too), and `*` patterns match page names and file paths. Case,
-spaces and hyphens are matched as GitLab does. Adding a page to `exclude` later stops
-updates to it; the copy already in the brain stays until you delete it.
+spaces and hyphens are matched as GitLab does. Adding a page to `exclude` later removes
+the brain's copy at the next `brain update`, unless it was edited in the brain (then it
+stays, as the brain's own page). Links to a page left out go to its page on the source's
+website (the wiki, GitHub or GitLab) instead of breaking.
 
 ### Building step by step instead
 

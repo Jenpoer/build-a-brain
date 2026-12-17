@@ -312,18 +312,62 @@ def test_add_and_update_leave_out_excluded_pages(brain_dir, wiki):
     assert not (v / "Scratch.md").exists() and not (v / "Notes").exists() and not (v / "Software.md").exists()
     assert (v / "Guides" / "Getting-started.md").is_file()
     assert project.load(brain_dir).source("proj-wiki")["exclude"] == ["Scratch", "Notes/", "software"]
-    # Excluding a page later: no more updates to it, and it is not reported as deleted.
+    # Excluding a page later: the brain's copy goes, links to it go to the wiki, and its
+    # reviewed connections are dropped.
+    rel_file = brain_dir / "knowledge" / "relationships.json"
+    rel_file.parent.mkdir(exist_ok=True)
+    rel_file.write_text(json.dumps([
+        {"source": "team-wiki/Guides/Getting-started.md", "target": "team-wiki/Guides/Installing.md"},
+        {"source": "team-wiki/Guides/Getting-started.md", "target": "team-wiki/index.md"}]))
     b = project.load(brain_dir)
     b.source("proj-wiki")["exclude"].append("Guides/Installing")
     b.save_config()
-    (wiki / "Guides" / "Installing.md").write_text("Changed in the wiki.\n")
-    (wiki / "Scratch.md").write_text("Still scratch.\n")
+    r = sources.update(project.load(brain_dir), "proj-wiki")   # same commit: the exclude list changed
+    assert r.excluded == ["team-wiki/Guides/Installing.md"] and r.added == [] and r.gone_upstream == []
+    assert not (v / "Guides" / "Installing.md").exists()
+    guide = (v / "Guides" / "Getting-started.md").read_text(encoding="utf-8")
+    assert f"]({URL.rstrip('/')}/Guides/Installing#requirements)" in guide
+    assert [x["target"] for x in json.loads(rel_file.read_text())] == ["team-wiki/index.md"]
+    lock = json.loads((brain_dir / "brain.lock").read_text())["sources"]["proj-wiki"]
+    assert "team-wiki/Guides/Installing.md" not in lock["files"]
+    assert "Guides/Installing" in lock["exclude"]
+    # the page that links to it still counts as not edited: later wiki changes reach it
+    (wiki / "Guides" / "Getting-started.md").write_text((wiki / "Guides" / "Getting-started.md").read_text() + "More.\n")
     commit_all(wiki)
     r = sources.update(project.load(brain_dir), "proj-wiki")
-    # The page linking to it is refreshed: its link no longer points at an imported copy.
     assert r.refreshed == ["team-wiki/Guides/Getting-started.md"]
-    assert r.added == [] and r.gone_upstream == []
-    assert "Changed in the wiki" not in (v / "Guides" / "Installing.md").read_text()
+    assert f"]({URL.rstrip('/')}/Guides/Installing#requirements)" in (v / "Guides" / "Getting-started.md").read_text(encoding="utf-8")
+
+
+def test_an_excluded_page_edited_in_the_brain_is_kept(brain_dir, wiki):
+    added(brain_dir, wiki)
+    page = brain_dir / "vault" / "team-wiki" / "Guides" / "Installing.md"
+    page.write_text("Edited in the brain.\n", encoding="utf-8")
+    b = project.load(brain_dir)
+    b.source("proj-wiki")["exclude"] = ["Guides/Installing"]
+    b.save_config()
+    r = sources.update(project.load(brain_dir), "proj-wiki")
+    assert r.kept_excluded == ["team-wiki/Guides/Installing.md"] and r.excluded == []
+    assert page.read_text() == "Edited in the brain.\n"
+    lock = json.loads((brain_dir / "brain.lock").read_text())["sources"]["proj-wiki"]
+    assert "team-wiki/Guides/Installing.md" not in lock["files"]   # the brain's own page now
+
+
+def test_a_nodes_page_is_never_overwritten_by_its_source(brain_dir, wiki):
+    added(brain_dir, wiki)
+    page = brain_dir / "vault" / "team-wiki" / "Guides" / "Installing.md"
+    lock = json.loads((brain_dir / "brain.lock").read_text())
+    text = "---\ntitle: Installing\nnode: true\n---\n\nThe brain's description.\n"
+    page.write_text(text, encoding="utf-8")
+    # even if the record says it is unedited (e.g. after a hand-written lock), it stays
+    from brain.pages import content_sha
+    lock["sources"]["proj-wiki"]["files"]["team-wiki/Guides/Installing.md"]["sha"] = content_sha(page.read_bytes())
+    (brain_dir / "brain.lock").write_text(json.dumps(lock))
+    (wiki / "Guides" / "Installing.md").write_text("Changed in the wiki.\n")
+    commit_all(wiki)
+    r = sources.update(project.load(brain_dir), "proj-wiki")
+    assert r.kept_node == ["team-wiki/Guides/Installing.md"]
+    assert page.read_text(encoding="utf-8") == text
 
 
 def test_add_links_the_new_folder(brain_dir, tmp_path):
