@@ -83,22 +83,42 @@ function renderShortcuts(root: HTMLElement, index: Record<string, ContentDetails
 const LOOSE = "_loose" // pages in no node yet
 const LOOSE_COLOR = "#9aa5a0"
 
-// Greens and teals, spread in hue so neighbouring clusters stay distinguishable.
-const PALETTE = [
-  "#137a3e",
-  "#2a9d8f",
-  "#6aa532",
-  "#0e7490",
-  "#a3a62b",
-  "#3f8f6a",
-  "#1f6f8b",
-  "#7d9c3c",
-  "#0f8f6f",
-  "#4b7f2a",
-  "#3a7ca5",
-  "#5f9e8f",
-]
-const CORE_COLOR = "#0b3d22"
+// Cluster colours: hues spread around the theme's accent (`secondary`), so neighbouring
+// clusters stay distinguishable and a brain's own theme recolours the graph.
+const OFFSETS = [0, 32, -32, 64, -64, 16, -16, 48, -48, 80, -80, 96]
+const LIGHTNESS = [0, 8, -6, 4, -10, 12]
+
+function accentHsl(): [number, number, number] {
+  const fallback: [number, number, number] = [143, 69, 33]
+  const value = getComputedStyle(document.documentElement).getPropertyValue("--secondary").trim()
+  const ctx = document.createElement("canvas").getContext("2d")
+  if (!value || !ctx) return fallback
+  ctx.fillStyle = "#000"
+  ctx.fillStyle = value // the browser normalises any CSS colour to #rrggbb or rgba()
+  const m = String(ctx.fillStyle).match(/^#(..)(..)(..)$|^rgba?\((\d+),\s*(\d+),\s*(\d+)/)
+  if (!m) return fallback
+  const [r, g, b] = (m[1] ? [m[1], m[2], m[3]].map((x) => parseInt(x, 16)) : [m[4], m[5], m[6]].map(Number)).map(
+    (x) => x / 255,
+  )
+  const max = Math.max(r, g, b)
+  const min = Math.min(r, g, b)
+  const l = (max + min) / 2
+  const d = max - min
+  if (d === 0) return [0, 0, l * 100]
+  const s = d / (1 - Math.abs(2 * l - 1))
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4
+  return [(h * 60 + 360) % 360, s * 100, l * 100]
+}
+
+function themePalette(): { palette: string[]; core: string } {
+  const [h, s, l] = accentHsl()
+  const sat = Math.max(35, Math.min(75, s))
+  const clamp = (x: number) => Math.max(25, Math.min(55, x))
+  return {
+    palette: OFFSETS.map((o, i) => `hsl(${(h + o + 360) % 360} ${sat}% ${clamp(l + LIGHTNESS[i % 6])}%)`),
+    core: `hsl(${h} ${sat}% ${Math.max(14, Math.min(l, 50) - 20)}%)`,
+  }
+}
 const HIDDEN = new Set(["index", "log"])
 const RING = 430 // world-space radius of the ring of folder anchors
 
@@ -187,7 +207,7 @@ function buildFlatGraph(index: Record<string, ContentDetails>, cfg: BrainCfg) {
     const ang = -Math.PI / 2 + (i * Math.PI * 2) / Math.max(ring.length, 1)
     c.ax = Math.cos(ang) * RING
     c.ay = Math.sin(ang) * RING
-    c.color = PALETTE[i % PALETTE.length]
+    c.color = themePalette().palette[i % OFFSETS.length]
   })
   const loose = clusters.get(LOOSE)
   if (loose) loose.color = LOOSE_COLOR
@@ -280,9 +300,9 @@ function buildGraph(index: Record<string, ContentDetails>, cfg: BrainCfg) {
     const ang = -Math.PI / 2 + (i * Math.PI * 2) / Math.max(ring.length, 1)
     c.ax = Math.cos(ang) * RING
     c.ay = Math.sin(ang) * RING
-    c.color = PALETTE[i % PALETTE.length]
+    c.color = themePalette().palette[i % OFFSETS.length]
   })
-  for (const c of clusters.values()) if (isWiki(c.id)) c.color = CORE_COLOR
+  for (const c of clusters.values()) if (isWiki(c.id)) c.color = themePalette().core
 
   // Start each node near its folder, so the graph visibly unfolds on load.
   for (const n of nodes) {

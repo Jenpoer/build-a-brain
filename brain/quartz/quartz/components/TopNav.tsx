@@ -48,18 +48,18 @@ export default ((opts: TopNavOptions) => {
               <img class="topnav-logo" src={resolveRelative(slug, `static/logo.${LOGO}` as FullSlug)} alt="" />
             ) : (
               <svg viewBox="0 0 32 32" aria-hidden="true">
-                <circle cx="16" cy="16" r="15" fill="#e7f6ec" />
-                <g stroke="#27a356" stroke-width="1.2" opacity=".7">
+                <circle cx="16" cy="16" r="15" style="fill: color-mix(in srgb, var(--secondary) 12%, var(--light))" />
+                <g style="stroke: var(--tertiary)" stroke-width="1.2" opacity=".7">
                   <line x1="10" y1="11" x2="21" y2="9" />
                   <line x1="10" y1="11" x2="12" y2="21" />
                   <line x1="21" y1="9" x2="22" y2="20" />
                   <line x1="12" y1="21" x2="22" y2="20" />
                   <line x1="10" y1="11" x2="22" y2="20" />
                 </g>
-                <circle cx="10" cy="11" r="2.6" fill="#137a3e" />
-                <circle cx="21" cy="9" r="2" fill="#27a356" />
-                <circle cx="12" cy="21" r="2.2" fill="#27a356" />
-                <circle cx="22" cy="20" r="2.8" fill="#1a8f49" />
+                <circle cx="10" cy="11" r="2.6" style="fill: color-mix(in srgb, var(--secondary) 75%, var(--dark))" />
+                <circle cx="21" cy="9" r="2" style="fill: var(--tertiary)" />
+                <circle cx="12" cy="21" r="2.2" style="fill: var(--tertiary)" />
+                <circle cx="22" cy="20" r="2.8" style="fill: var(--secondary)" />
               </svg>
             )}
             <span>{props.cfg.pageTitle}</span>

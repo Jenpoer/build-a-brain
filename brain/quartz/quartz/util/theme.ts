@@ -141,9 +141,9 @@ export async function processGoogleFonts(
 }
 
 export function joinStyles(theme: Theme, ...stylesheet: string[]) {
+  // The theme's colours come first, so a brain's own styles (site/custom.scss) override
+  // them with an ordinary `:root { --secondary: ... }`.
   return `
-${stylesheet.join("\n\n")}
-
 :root {
   --light: ${theme.colors.lightMode.light};
   --lightgray: ${theme.colors.lightMode.lightgray};
@@ -172,5 +172,7 @@ ${stylesheet.join("\n\n")}
   --highlight: ${theme.colors.darkMode.highlight};
   --textHighlight: ${theme.colors.darkMode.textHighlight};
 }
+
+${stylesheet.join("\n\n")}
 `
 }
