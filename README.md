@@ -376,7 +376,9 @@ to (images, plots, scripts), and material dropped in to be harvested (a paper, a
 spreadsheet of results, slides). A document no page uses yet is listed under "Files to
 harvest" in `knowledge/tasks.md`: an AI assistant (or you) writes a note page for it,
 with `harvested_from: raw/<file>`, a summary and key values, in the node it belongs to.
-Other files no page uses are listed under "Files no page uses".
+Other files no page uses are listed under "Files no page uses". Replace a harvested file
+with a new version and `brain update` lists it under "Files to harvest again", with the
+note to update, until the note changes too.
 
 **Nodes are pages, and a page joins them in its front matter.** A page can be in several
 nodes, and nothing ever has to move. Three pages, from the top down:

@@ -300,7 +300,7 @@ def apply_moves(brain: Brain, mapping: dict[str, str], *, moved: bool = False) -
             for o, n in mapping.items():
                 if o in table:
                     table[n] = table.pop(o)
-    for key in ("ruled", "pages"):
+    for key in ("ruled", "pages", "harvested"):
         table = brain.lock.get(key)
         if isinstance(table, dict):
             for o, n in mapping.items():

@@ -413,3 +413,23 @@ def test_site_draws_a_flat_brain_from_its_nodes(brain_dir, wiki):
     assert explorer["labels"]["brain"] == "Brain"
     assert 'ignorePatterns: [".trash"' in (dest / "quartz.config.ts").read_text()
     assert '"private"' not in (dest / "quartz.config.ts").read_text().split("ignorePatterns")[1].split("]")[0]
+
+
+def test_a_changed_harvested_file_is_listed_until_its_note_is_updated(brain_dir, wiki):
+    flattened(brain_dir, wiki)
+    v = brain_dir / "vault"
+    (v / "raw" / "report.pdf").write_bytes(b"%PDF-1.4 first")
+    note = v / "brain" / "Report.md"
+    note.write_text("---\ntitle: Report\nharvested_from: raw/report.pdf\n---\n\nSummary: value 1.\n", encoding="utf-8")
+
+    def again():
+        structure.refresh(project.load(brain_dir))
+        tasks = (brain_dir / "knowledge" / "tasks.md").read_text(encoding="utf-8")
+        return tasks.split("## Files to harvest again")[1].split("##")[0]
+    assert "report.pdf" not in again()                    # first seen: recorded
+    (v / "raw" / "report.pdf").write_bytes(b"%PDF-1.4 second")
+    listed = again()
+    assert "`raw/report.pdf` changed: update [Report](brain/Report.md)" in listed
+    assert "report.pdf" in again()                        # still listed until the note changes
+    note.write_text(note.read_text(encoding="utf-8").replace("value 1", "value 2"), encoding="utf-8")
+    assert "report.pdf" not in again()
