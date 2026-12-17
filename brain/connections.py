@@ -50,7 +50,7 @@ def connect_aiida(brain: Brain, *, profile: str, user: str, share: list[str],
     verb = "updated" if replaced else "added"
     if not targets:
         return f"connection {cid} {verb} (AiiDA profile {profile}, no groups shared yet). " \
-               f"Share one later with `brain push-results --add-group <group>` (dftflow run does)."
+               f"Share one later with `brain push-results --add-group <group>` (a workflow tool can call it after submitting runs)."
     return f"connection {cid} {verb} (AiiDA profile {profile}, {len(targets)} shared). " \
            f"Run `brain update {cid}` where that profile runs, then `brain sync`."
 

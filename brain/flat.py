@@ -15,7 +15,7 @@
 Nothing has to be filed. A page belongs to nodes through its front matter, never through
 where it is stored, and can belong to several:
 
-    nodes: [FePt, workflows]     # set by people or an AI assistant
+    nodes: [Alpha, methods]      # set by people or an AI assistant
     suggested_nodes: [theory]    # added by `brain update`: move it to `nodes` to confirm,
                                  # delete it to reject (it is not suggested again)
 
@@ -117,7 +117,7 @@ class Names:
     def page(self, rel: str, title: str | None = None, node: str | None = None) -> str:
         """vault/brain/<name>.md for a page now at `rel` (or planned there by an import), the
         first name that is free: its own file name (a folder page, index.md, its folder's
-        name); else its title (Ferroelectricity-and-recording.md); else "<node> - <title>.md"
+        name); else its title (Results-of-the-second-batch.md); else "<node> - <title>.md"
         (DFT - Convergence testing.md), the node being the one it goes in (else its folder)."""
         parts = rel.split("/")
         name = parts[-1][:-3] if parts[-1].lower().endswith(".md") else parts[-1]
@@ -138,7 +138,7 @@ class Names:
 
     def file(self, rel: str) -> str:
         """vault/raw/<name> for a file that is not a page; on a clash the folder above it is added
-        in front (image.png -> FePt-image.png)."""
+        in front (image.png -> Alpha-image.png)."""
         parts = rel.split("/")
         base, ext = posixpath.splitext(parts[-1])
         folders = [p for p in reversed(parts[:-1]) if p.lower() not in ATTACH_DIRS and p != "nodes"]
@@ -340,7 +340,7 @@ def flatten(brain: Brain, *, dry_run: bool = False) -> list[str]:
         _remove_empty(brain.vault / structure.SOURCES)
 
     # brain.yml: flat, and `place` rules that named a folder now name its node. Other rules
-    # are kept as written ("materials/FePt": FePt, under materials; created by brain update).
+    # are kept as written ("projects/Alpha": Alpha, under projects; created by brain update).
     for source in brain.config.get("sources") or []:
         rules = source.get("place") or {}
         for pattern, to in list(rules.items()):
@@ -742,6 +742,8 @@ def refresh(brain: Brain, *, dry_run: bool = False) -> list[str]:
         pre += structure.apply_paths(brain)
         pre += secure_private(brain)
         pre += follow_renames(brain)
+        from brain import moves
+        pre += moves.follow_redirects(brain)
         pre += ensure_pages(brain)
         pre += apply_rules(brain)
         pre += drop_deleted_nodes(brain)
@@ -814,6 +816,10 @@ def refresh(brain: Brain, *, dry_run: bool = False) -> list[str]:
         if new != texts[p]:
             writes[p] = new
 
+    # Reviewed connections (knowledge/relationships.json): each page's "Knowledge connections"
+    from brain import check
+    connected = check.write_connections(brain, texts, titles, writes)
+
     def tree_count(name: str) -> int:
         return len(_tree_pages(name, nodes, members, suggested, shared, set()))
 
@@ -879,7 +885,8 @@ def refresh(brain: Brain, *, dry_run: bool = False) -> list[str]:
     would = "would be " if dry_run else ""
     summary = (f"nodes: {len(heads)} head nodes, {len(nodes) - len(heads)} below them; "
                f"{len(loose)} pages in no node yet; {new_suggestions} nodes {would}suggested; "
-               f"related pages on {related_count} pages; {len(writes) + len(guide_writes)} pages {would}updated"
+               f"related pages on {related_count} pages; reviewed connections on {connected} pages; "
+               f"{len(writes) + len(guide_writes)} pages {would}updated"
                + (f"; {len(private)} private notes (this computer only)" if private else ""))
     todo = ", ".join(f"{v} {k}" for k, v in counts.items() if v)
     return pre + [summary, (f"tasks in {structure.TASKS}: {todo}" if todo else "no tasks waiting")
@@ -1121,7 +1128,7 @@ apply to any AI assistant (Claude, Copilot, Codex, Gemini, ...). Pages are Markd
 
 - `vault/brain/`: every page, in one folder. Nothing is filed into folders: a page
   belongs to **nodes** through its front matter, and can belong to several:
-  `nodes: [FePt, workflows]`.
+  `nodes: [Alpha, methods]`.
 - Nodes are pages. The **head nodes** are listed under `head_nodes` in `brain.yml`, with a
   description of what belongs in each (`vault/brain/<name>.md`). Any other page with
   `node: true` is a node below them, with `part_of: [<node>, ...]`. People define the head
@@ -1179,7 +1186,7 @@ are for a person only: leave them.
 - Never edit between `<!-- brain:... start -->` and `<!-- brain:... end -->`: those
   sections are rewritten by `brain update`.
 - Never edit `brain.lock`, or the files in `vault/raw/`.
-- Links are written from the vault root, e.g. `[Cormorant](brain/Cormorant.md)`. A page renamed
+- Links are written from the vault root, e.g. `[Server setup](brain/Server-setup.md)`. A page renamed
   by hand is recognised by `brain update`, which makes links, connections and nodes follow.
 - "Related" lists are suggestions from shared words, not facts. When answering
   questions from the brain, cite the page you read and quote numbers from it.

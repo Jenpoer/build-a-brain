@@ -111,7 +111,78 @@ def _rewrite_page(text: str, page_old: str, page_new: str, mapping: dict[str, st
         new = mapping.get(target)
         if new is not None or (moved_page and not from_root):
             replacements.append((t, (new or target) + anchor))
-    return _apply(text, replacements)
+    text = _apply(text, replacements)
+
+    def href(m):  # links inside a page's inlined SVG charts follow too
+        path, anchor = split_anchor(m.group(2))
+        if is_external(m.group(2)) or m.group(2).startswith("#"):
+            return m.group(0)
+        found = _resolve(path, page_dir, files)
+        if found is None:
+            return m.group(0)
+        target, from_root = found
+        new = mapping.get(target)
+        if new is None and not (moved_page and not from_root):
+            return m.group(0)
+        return m.group(1) + (new or target) + anchor + m.group(3)
+    return SVG_HREF_RE.sub(href, text)
+
+
+def follow_redirects(brain: Brain) -> list[str]:
+    """Links (and links in inlined SVG charts) that point at a page's old path, kept as a
+    redirect in brain.lock when it moved, are pointed at where the page is now. Run by
+    `brain update`, so links missed by an earlier move are repaired."""
+    redirects = brain.lock.get("redirects") or {}
+    if not redirects:
+        return []
+    files = _files(brain)
+
+    def now(path: str) -> str | None:
+        seen = set()
+        while path in redirects and path not in seen:
+            seen.add(path)
+            path = redirects[path]
+        return path if path in files else None
+
+    fixed_pages, fixed = 0, 0
+    records = _records_by_path(brain)
+    for page in sorted(f for f in files if f.endswith(".md")):
+        p = brain.vault / page
+        raw = p.read_bytes()
+        text = raw.decode("utf-8", errors="replace")
+        page_dir = posixpath.dirname(page)
+        reps = []
+        for t in find_targets(text):
+            if is_external(t.dest) or t.dest.startswith("#"):
+                continue
+            path, anchor = split_anchor(t.dest)
+            key = posixpath.normpath(unquote(path).strip().lstrip("/")) if path.strip() else ""
+            if key and _resolve(path, page_dir, files) is None and now(key):
+                reps.append((t, now(key) + anchor))
+        new = _apply(text, reps)
+        count = len(reps)
+
+        def href(m):
+            nonlocal count
+            path, anchor = split_anchor(m.group(2))
+            key = posixpath.normpath(unquote(path).strip().lstrip("/")) if path.strip() else ""
+            if not key or is_external(m.group(2)) or _resolve(path, page_dir, files) is not None or not now(key):
+                return m.group(0)
+            count += 1
+            return m.group(1) + now(key) + anchor + m.group(3)
+        new = SVG_HREF_RE.sub(href, new)
+        if new != text:
+            p.write_text(new, encoding="utf-8", newline="\n")
+            fixed_pages += 1
+            fixed += count
+            if page in records and unedited(raw, records[page][1].get("sha", "")):
+                # an imported page nobody edited stays "not edited": it keeps its updates
+                record = records[page][1]
+                record.setdefault("src", record["sha"])
+                record["sha"] = content_sha(p.read_bytes())
+    if fixed:
+        brain.save_lock()
+    return [f"{fixed} links to old paths repaired in {fixed_pages} pages (redirects in brain.lock)"] if fixed else []
 
 
 # ------------------------------------------------------------------ brain move

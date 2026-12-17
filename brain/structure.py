@@ -579,7 +579,7 @@ When asked to update the brain:
      useful (keep it). Never delete a page the person has not agreed to remove.
    - **Files no page uses**: link each from the page it belongs to, or ask the person.
 3. If several pages from the same wiki folder went to the same place, suggest a `place`
-   rule for that source in `brain.yml` (for example `place: {"FePt/": nodes/materials/FePt}`)
+   rule for that source in `brain.yml` (for example `place: {"Alpha/": nodes/projects/Alpha}`)
    so the next new pages there are placed without asking.
 4. Run `brain update` again, so the lists and related pages follow the moves.
 5. Tell the person what you moved, what you wrote and anything you were unsure of.
@@ -594,7 +594,7 @@ for AI assistants: leave them for a person.
 - Never edit between `<!-- brain:... start -->` and `<!-- brain:... end -->`: those
   sections are rewritten by `brain update`.
 - Never edit `brain.lock`, or anything in `vault/sources/`.
-- Links are written from the vault root, e.g. `[Cormorant](nodes/infrastructure/Cormorant.md)`.
+- Links are written from the vault root, e.g. `[Server setup](nodes/infrastructure/Server-setup.md)`.
 - "Related" lists are suggestions from shared words, not facts. When answering
   questions from the brain, cite the page you read and quote numbers from it.
 - When a new wiki or folder is added (`brain add`), its pages arrive in `vault/inbox/`:
