@@ -474,6 +474,7 @@ def _add_flat(brain: Brain, url: str, *, sid, folder, label, branch, wiki_urls, 
     brain.config.setdefault("sources", []).append(source)
     brain.lock.setdefault("sources", {})[sid] = {
         "commit": snapshot.commit, "imported": dt.date.today().isoformat(), "files": records}
+    flat.remember_placed(brain, {dest[p]: nodes_for[p] for p in plan.files if p.endswith(".md")})
     brain.save_config()
     brain.save_lock()
     loose = sum(1 for p in plan.files if p.endswith(".md") and not nodes_for[p])
@@ -670,6 +671,9 @@ def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = Fa
         report.removed = [rel for rel in report.gone_upstream if (brain.vault / rel).exists()]
     if dry_run:
         return report
+    if flat_brain:
+        flat.remember_placed(brain, {current[p]: n for p, n in new_nodes.items()
+                                     if current[p] in writes and p.endswith(".md")})
     for rel, (data, planned) in writes.items():
         _write(brain.vault / rel, data)
         record = {"from": plan.origin[planned], "sha": sha(data)}

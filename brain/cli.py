@@ -5,7 +5,7 @@
   brain init <folder>            create a new, empty brain (here only)
   brain add <url|folder>         import a wiki or repository into a new vault folder
   brain update [<id>...]         bring in changes from sources and connected databases
-  brain move <path> <dest>       move a page or folder; its links, source and updates follow
+  brain move <page>... --to <node>  put pages in a node (folder brain: move a page or folder)
   brain flatten                  turn a brain organised by folders into a flat one (nodes, not folders)
   brain share <note>             make a private note (vault/private/) a normal page
   brain prune [<id>]             remove pages deleted in their source (unedited, unlinked)
@@ -116,13 +116,25 @@ def _ask_prune(args, newly_gone: list[str]) -> None:
 
 
 def cmd_move(args) -> int:
+    from brain import flat
     brain = project.load(args.root)
+    if flat.is_flat(brain):
+        def run(b, dry_run=False):
+            return flat.move(b, args.paths, args.to or [], also=args.also, none=args.none, dry_run=dry_run)
+    else:
+        if len(args.paths) != 2 or args.to or args.also or args.none:
+            raise BrainError("in a brain organised by folders: `brain move <path> <folder or new path>`")
+
+        def run(b, dry_run=False):
+            return moves.move(b, args.paths[0], args.paths[1], dry_run=dry_run)
     if args.dry_run:
-        print("\n".join(moves.move(brain, args.path, args.dest, dry_run=True)))
+        print("\n".join(run(brain, dry_run=True)))
         return 0
 
     def perform(record):
-        print("\n".join(moves.move(project.load(args.root), args.path, args.dest)))
+        print("\n".join(run(project.load(args.root))))
+        if flat.is_flat(brain):  # node page lists follow
+            print("\n".join(structure.refresh(project.load(args.root))))
         return 0
     return history.run(brain, "move", perform)
 
@@ -392,11 +404,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true", help="show what would change")
     p.set_defaults(func=cmd_update)
 
-    p = sub.add_parser("move", help="move or rename a page, file or folder; links, its source "
-                       "and its updates follow it")
-    p.add_argument("path", help="what to move, as a path in vault/ (e.g. team-wiki/Guides)")
-    p.add_argument("dest", help="an existing folder to move it into, or its new path")
-    p.add_argument("--dry-run", action="store_true", help="show what would move")
+    p = sub.add_parser("move", help="flat brain: put pages in a node (`brain move <page>... --to <node>`); "
+                       "folder brain: move a page, file or folder, links and updates following")
+    p.add_argument("paths", nargs="+", help="flat: the pages, by name or pattern (Calculating-MAE "
+                   "\"Convergence-*\"); folder brain: the path to move, then the folder or new path")
+    p.add_argument("--to", action="append", metavar="NODE", help="flat: the node to put them in "
+                   "(repeat for several); for a node's page, the node(s) it sits under")
+    p.add_argument("--also", action="store_true", help="flat: add the node, keeping the ones they are in")
+    p.add_argument("--none", action="store_true", help="flat: take them out of every node")
+    p.add_argument("--dry-run", action="store_true", help="show what would change")
     p.set_defaults(func=cmd_move)
 
     p = sub.add_parser("flatten", help="turn a brain organised by folders (vault/nodes/...) into a flat "

@@ -308,6 +308,12 @@ def flatten(brain: Brain, *, dry_run: bool = False) -> list[str]:
         new = set_front(text, **keys)
         if new != text:
             (brain.vault / path).write_text(new, encoding="utf-8", newline="\n")
+    # nodes given by folders count as given by brain (not by a person): brain.yml rules
+    # written later move these pages
+    ruled = brain.lock.get("ruled") if isinstance(brain.lock.get("ruled"), dict) else {}
+    ruled.update(member)
+    brain.lock["ruled"] = ruled
+    brain.save_lock()
     # notes on harvested files point at where the file is now (sources/x -> raw/x)
     for path in (p for p in mapping.values() if p.endswith(".md")):
         text = _read(brain, path)
@@ -400,10 +406,125 @@ def place_new(brain: Brain, source: dict, planned: str, origin: str, files: dict
     return dest, "loose", []
 
 
+def remember_placed(brain: Brain, placed: dict[str, list[str]]) -> None:
+    """Nodes brain gave new pages (rules, the pages beside them): brain.yml rules may change
+    them later, unless a person changes them first (see apply_rules)."""
+    ruled = brain.lock.get("ruled") if isinstance(brain.lock.get("ruled"), dict) else {}
+    ruled.update({p: n for p, n in placed.items() if n})
+    brain.lock["ruled"] = ruled
+
+
 def with_nodes(data: bytes, nodes: list[str]) -> bytes:
     if not nodes:
         return data
     return set_front(data.decode("utf-8", errors="replace"), nodes=list(nodes)).encode("utf-8")
+
+
+# ------------------------------------------------------------------ brain move
+
+
+def find_pages(brain: Brain, names: list[str]) -> list[str]:
+    """Pages in vault/brain/ (or vault/private/) by name, file name, path or a `*` pattern
+    (e.g. "Convergence-*"). Case does not matter."""
+    import fnmatch
+    pages = sorted(p.relative_to(brain.vault).as_posix() for folder in (BRAIN, PRIVATE)
+                   if (brain.vault / folder).is_dir() for p in (brain.vault / folder).glob("*.md"))
+    out = []
+    for name in names:
+        n = name.replace("\\", "/").strip("/").removeprefix("vault/")
+        n = n[:-3] if n.lower().endswith(".md") else n
+        hits = [p for p in pages if fnmatch.fnmatchcase(p[:-3].lower(), n.lower())
+                or fnmatch.fnmatchcase(stem(p).lower(), n.lower())]
+        if not hits:
+            raise BrainError(f"no page `{name}` in vault/{BRAIN}/")
+        out += [h for h in hits if h not in out]
+    return out
+
+
+def move(brain: Brain, pages: list[str], targets: list[str], *, also: bool = False, none: bool = False,
+         dry_run: bool = False) -> list[str]:
+    """Put pages in nodes (their `nodes:`), replacing the ones they are in, or adding to
+    them with `also`; `none` takes them out of every node. For a node's page: the nodes it
+    sits under (`part_of:`). Nothing moves on disk: a flat brain has no folders."""
+    if not targets and not none:
+        raise BrainError("say which node: `brain move <page>... --to <node>`, or --none")
+    rels = find_pages(brain, pages)
+    texts = _pages(brain)
+    fronts = {p: split_front_matter(t)[0] for p, t in texts.items()}
+    titles = {p: _title(p, t) for p, t in texts.items()}
+    nodes = nodes_of(brain, fronts, titles)
+    by_lower = {n.lower(): n for n in nodes}
+    names = []
+    for t in targets:
+        t = stem(t) if t.endswith(".md") else t.split("/")[-1]
+        if t.lower() not in by_lower:
+            raise BrainError(f"no node `{t}`: a head node in brain.yml, or a page with `node: true` "
+                             f"(known: {', '.join(sorted(nodes))})")
+        names.append(by_lower[t.lower()])
+    out, writes = [], {}
+    for rel in rels:
+        me = stem(rel) if nodes.get(stem(rel), {}).get("path") == rel else None   # a node's own page
+        key = "part_of" if me else "nodes"
+        if me:
+            if nodes[me]["head"]:
+                raise BrainError(f"`{me}` is a head node: head nodes sit at the top of the brain")
+            for n in names:
+                if n == me or me in _lower_ancestry(n, nodes):
+                    raise BrainError(f"`{n}` is `{me}` or sits under it: a node cannot sit under itself")
+        current = as_list(fronts[rel].get(key))
+        new = [] if none else (current + [n for n in names if n not in current] if also else names)
+        keys = {key: new or None}
+        if key == "nodes":
+            keys["suggested_nodes"] = [n for n in as_list(fronts[rel].get("suggested_nodes"))
+                                       if n not in new] or None
+        writes[rel] = set_front(texts[rel], **keys)
+        out.append(f"{titles[rel]} ({rel}): {'in no node' if not new else ('under ' if me else 'in ') + ', '.join(new)}"
+                   + (f" (was {', '.join(current)})" if current and current != new else ""))
+    if dry_run:
+        return out + ["(dry run, nothing changed)"]
+    for rel, text in writes.items():
+        (brain.vault / rel).write_text(text, encoding="utf-8", newline="\n")
+    return out
+
+
+# ------------------------------------------------------------------ pages renamed by hand
+
+
+def _fingerprint(text: str) -> str:
+    """A page's own text: generated sections, front matter and spacing left out, so a
+    page renamed by hand is still recognised."""
+    import hashlib
+    _front, body = split_front_matter(GENERATED_RE.sub("\n", text))
+    return hashlib.sha256(re.sub(r"\s+", " ", body).strip().encode("utf-8")).hexdigest()[:16]
+
+
+def follow_renames(brain: Brain) -> list[str]:
+    """Pages renamed by hand (in Obsidian or the file explorer): a page that is gone, whose
+    text is now under another name, was renamed. Links to it, its record in brain.lock,
+    reviewed connections and, for a node, every page's nodes and brain.yml follow, as with
+    any move. brain.lock keeps each page's fingerprint from the last update."""
+    from brain import moves
+    texts = _pages(brain)
+    now = {p: _fingerprint(t) for p, t in texts.items()}
+    before = brain.lock.get("pages") or {}
+    gone = {p: f for p, f in before.items() if p not in now}
+    new = {p: f for p, f in now.items() if p not in before}
+    by_print: dict[str, list[str]] = defaultdict(list)
+    for p, f in new.items():
+        by_print[f].append(p)
+    mapping = {}
+    for old, f in gone.items():
+        cands = [p for p in by_print.get(f, []) if p not in mapping.values()]
+        if len(cands) == 1 and len([o for o, g in gone.items() if g == f]) == 1:
+            mapping[old] = cands[0]
+    out = []
+    if mapping:
+        out.append(f"{len(mapping)} pages renamed by hand: " + ", ".join(f"{stem(o)} -> {stem(n)}"
+                                                                         for o, n in mapping.items()))
+        out += moves.apply_moves(brain, mapping, moved=True)
+        texts = _pages(brain)
+    brain.lock["pages"] = {p: _fingerprint(t) for p, t in texts.items()}
+    return out
 
 
 # ------------------------------------------------------------------ private notes
@@ -516,27 +637,43 @@ def ensure_pages(brain: Brain) -> list[str]:
 
 
 def apply_rules(brain: Brain) -> list[str]:
-    """Imported pages with no nodes get the nodes brain.yml gives them (`place`, `node`),
-    once: a page whose nodes someone changed or removed is not given them again."""
-    done = brain.lock.setdefault("ruled", [])
-    seen = set(done)
-    count = 0
+    """Imported pages get the nodes brain.yml gives them (a source's `place` rules, else its
+    `node`), on every update: change the rules and the pages follow. brain.lock remembers
+    what the rules gave each page; a page whose nodes someone changed since (by hand,
+    `brain move`, an AI assistant) keeps them."""
+    ruled = brain.lock.get("ruled")
+    ruled = ruled if isinstance(ruled, dict) else {}
+    brain.lock["ruled"] = ruled
+    changed = 0
     for source in brain.sources():
-        if not source.get("place") and not source.get("node"):
-            continue
         state = (brain.lock.get("sources") or {}).get(source["id"]) or {}
         for rel, rec in (state.get("files") or {}).items():
-            if not rel.endswith(".md") or rel in seen or not (brain.vault / rel).exists():
+            if not rel.endswith(".md") or not (brain.vault / rel).exists():
                 continue
             text = _read(brain, rel)
             front, _ = split_front_matter(text)
-            nodes = rule_nodes(source, rec.get("from", "")) or as_list(source.get("node"))
-            if nodes and not as_list(front.get("nodes")) and not front.get("node"):
-                (brain.vault / rel).write_text(set_front(text, nodes=nodes), encoding="utf-8", newline="\n")
-                count += 1
-            done.append(rel)
-            seen.add(rel)
-    return [f"{count} pages put in nodes by brain.yml (`place`, `node`)"] if count else []
+            if front.get("node") is True:
+                continue  # a node's own page: its place is part_of
+            rule = rule_nodes(source, rec.get("from", "")) or as_list(source.get("node"))
+            if not rule:
+                continue  # no rule for this page: it keeps the nodes it has
+            cur = as_list(front.get("nodes"))
+            prev = ruled.get(rel)
+            if prev is not None and cur != prev:
+                ruled.pop(rel)           # someone changed it: theirs from now on
+                continue
+            if prev is None and cur and cur != rule:
+                continue                 # set by someone before any rule: leave it
+            if cur != rule:
+                sugg = [n for n in as_list(front.get("suggested_nodes")) if n not in rule] or None
+                (brain.vault / rel).write_text(set_front(text, nodes=rule or None, suggested_nodes=sugg),
+                                               encoding="utf-8", newline="\n")
+                changed += 1
+            if rule:
+                ruled[rel] = rule
+            else:
+                ruled.pop(rel, None)
+    return [f"{changed} pages given nodes by brain.yml (`place`, `node`)"] if changed else []
 
 
 def drop_deleted_nodes(brain: Brain) -> list[str]:
@@ -574,6 +711,7 @@ def refresh(brain: Brain, *, dry_run: bool = False) -> list[str]:
     if not dry_run:
         pre += structure.apply_paths(brain)
         pre += secure_private(brain)
+        pre += follow_renames(brain)
         pre += ensure_pages(brain)
         pre += apply_rules(brain)
         pre += drop_deleted_nodes(brain)
@@ -977,8 +1115,8 @@ When asked to update the brain:
    none, refreshes related pages, the contents page and each node's page list, and writes
    `knowledge/tasks.md`.
 2. Give pages their nodes: for a page in no node, or with `suggested_nodes`, decide from
-   the node descriptions and the page itself, and set `nodes:` (or leave it in none if
-   nothing fits yet). A page can be in several nodes.
+   the node descriptions and the page itself, and set `nodes:` (or `brain move <page>...
+   --to <node>`); leave it in none if nothing fits yet. A page can be in several nodes.
 3. Work through `knowledge/tasks.md`:
    - **Possible nodes**: groups of connected pages no node holds. If a group is one topic,
      make it a node: a page in `vault/brain/` with `node: true`, `part_of: [<the node(s) it
@@ -1004,8 +1142,8 @@ are for a person only: leave them.
 - Never edit between `<!-- brain:... start -->` and `<!-- brain:... end -->`: those
   sections are rewritten by `brain update`.
 - Never edit `brain.lock`, or the files in `vault/raw/`.
-- Links are written from the vault root, e.g. `[Cormorant](brain/Cormorant.md)`. Rename a
-  page with `brain move <page> <new name>`, so links to it follow.
+- Links are written from the vault root, e.g. `[Cormorant](brain/Cormorant.md)`. A page renamed
+  by hand is recognised by `brain update`, which makes links, connections and nodes follow.
 - "Related" lists are suggestions from shared words, not facts. When answering
   questions from the brain, cite the page you read and quote numbers from it.
 """

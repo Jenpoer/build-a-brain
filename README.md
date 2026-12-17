@@ -257,10 +257,10 @@ Where cron has no other way to sign in to GitLab, use the brain's SSH address
 | Write or edit pages | Edit `vault/brain/` (in Obsidian or any editor), then `brain sync` |
 | Bring in what changed in the sources | `brain update`, then `brain sync` |
 | Add another wiki, repository or folder | `brain add <url or folder> --label "..."` (`--node <node>` puts all its pages in that node), then `brain sync` |
-| Put a page in a node | Add `nodes: [<node>]` to its front matter (several are fine), or confirm a `suggested_nodes` |
+| Put pages in a node | `brain move <page>... --to <node>` (names or patterns such as `"Convergence-*"`; `--also` keeps the nodes they are in), or add `nodes: [<node>]` to a page's front matter; or confirm a `suggested_nodes` |
 | Make a new node | A page with `node: true` and `part_of: [<node>]`, or let your AI assistant make one from "Possible nodes" in `knowledge/tasks.md` |
 | Add a head node | Add it under `head_nodes:` in `brain.yml` (or `brain build --configure --head-node "name: description"`), then `brain update` |
-| Rename a page | `brain move <page> <new name>`, then `brain sync`. Links, connections and the page's updates from its source follow it |
+| Rename a page | Rename the file (in Obsidian or the file explorer), then `brain update`: links to it, its updates from its source, connections and, for a node, every page's nodes follow |
 | Keep a note to yourself | Give it `private: true`: it stays on your computer, linked to the brain; `brain share <note>` publishes it |
 | Harvest a PDF, spreadsheet or slides | Drop it in `vault/raw/`, then `brain update`: until a page uses it, it is listed under "Files to harvest" in `knowledge/tasks.md`, for your AI assistant (or you) to write a note page that summarises it |
 | Get everyone else's changes | `brain sync` |
@@ -381,14 +381,13 @@ in `brain.yml` draws only reviewed connections and nodes.
 
 | What happens | What follows |
 |---|---|
-| You rename a page (`brain move brain/A.md brain/B.md`) | Links to it in every page, its record in `brain.lock` (so updates from its source still reach it), reviewed connections, and a redirect from the old name |
-| You rename a node's page, a head node's included | All of the above, plus every page's `nodes:` and `part_of:`, the head node's name in `brain.yml`, and `node:`/`place:` rules |
+| You rename a page by hand (in Obsidian or the file explorer), then run `brain update` | Links to it in every page, its record in `brain.lock` (so updates from its source still reach it), reviewed connections, and a redirect from the old name. `brain update` recognises the page by its text; a page renamed and edited in the same go looks like a new page, and links to its old name need fixing by hand |
+| You rename a node's page by hand, a head node's included | All of the above, plus every page's `nodes:` and `part_of:`, the head node's name in `brain.yml`, and `node:`/`place:` rules |
 | You delete a node's page | The next `brain update` takes the node out of its pages' `nodes:` and `part_of:`; they keep their other nodes, or get suggestions |
 | The source renames a page | The brain's copy follows (no duplicate); it keeps its name and nodes here |
 | The source deletes a page | It is kept and listed; `brain update` asks whether to remove it (No by default) |
 
-Rename in Obsidian rather than with `brain move` and Obsidian updates the links;
-`brain update` still finds an imported page by its `source` and `source_path`.
+Obsidian also updates links itself when you rename there.
 
 **Private notes.** Give any page you write `private: true`:
 
@@ -564,7 +563,8 @@ brain sync
 | `brain add <url, folder or file>` | Imports a source into a **new** vault folder (`--path docs` for one folder of it, `--exclude` for pages not to import) and links it from its parent folder's page or the home page (`--no-link` skips that). Changes no existing page except adding that link |
 | `brain update [<id>]` | Brings in changes from sources and connected databases (all by default). See below |
 | `brain update --new-only` | Adds only a source's new pages; refreshes nothing |
-| `brain move <path> <dest> [--dry-run]` | Moves or renames a page, file or folder in `vault/`: into `dest` if it is an existing folder (or ends with `/`), else to that new path. Rewrites links to it in every page (and its own relative links), keeps its record in `brain.lock` so `brain update` still refreshes it, updates `knowledge/relationships.json` if there is one, and keeps the old path as a redirect in `brain.lock`. Undo with `brain undo` |
+| `brain move <page>... --to <node> [--also] [--none] [--dry-run]` | Flat brain: puts pages (names, or patterns such as `"Convergence-*"`) in that node (`--to` again for several), replacing the nodes they are in; `--also` adds to them, `--none` takes them out of all. For a node's page, the nodes it sits under (`part_of:`); a node cannot go under itself. Nothing moves on disk |
+| `brain move <path> <dest> [--dry-run]` (folder brain) | Moves or renames a page, file or folder in `vault/`: into `dest` if it is an existing folder (or ends with `/`), else to that new path. Rewrites links to it in every page (and its own relative links), keeps its record in `brain.lock` so `brain update` still refreshes it, updates `knowledge/relationships.json` if there is one, and keeps the old path as a redirect in `brain.lock`. Undo with `brain undo` |
 | `brain add <url or folder> --node <node> [--mirror]` | Imports with every page in that node (a flat brain; in a folder brain, into `vault/nodes/<node>/<folder>/`); `--mirror` makes the source always win (see below) |
 | `brain prune [<id>] [--dry-run]` | Removes pages deleted in their source that were not edited here, are not linked from other pages and have no typed connections; lists the rest and why. Undo with `brain undo` |
 | `brain remove <id>` | Forgets a source. Its pages stay in the brain |
@@ -610,8 +610,9 @@ In a flat brain, a page new in the source goes into `vault/brain/` (a file into
 4. otherwise none: it is a page in no node, and `brain update` suggests one.
 
 A page that is already in the brain keeps its nodes when it is refreshed from its source.
-`place` and `node` also give nodes to imported pages that have none yet, once, so a rule
-added to `brain.yml` later applies to the pages already there.
+`place` and `node` apply on every `brain update`: change them in `brain.yml` and the
+imported pages follow. A page whose nodes someone changed (by hand, `brain move`, an AI
+assistant) keeps them.
 
 In a brain organised by folders (before flat brains), a page new in the source is placed,
 in this order:

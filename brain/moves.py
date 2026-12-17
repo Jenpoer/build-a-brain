@@ -178,20 +178,24 @@ def move(brain: Brain, src: str, dest: str, *, dry_run: bool = False) -> list[st
     return [head] + apply_moves(brain, mapping)
 
 
-def apply_moves(brain: Brain, mapping: dict[str, str]) -> list[str]:
+def apply_moves(brain: Brain, mapping: dict[str, str], *, moved: bool = False) -> list[str]:
     """Move files (old -> new vault paths) and make everything follow: links in every
-    page, records in brain.lock, redirects, knowledge/relationships.json."""
+    page, records in brain.lock, redirects, knowledge/relationships.json. `moved`: the
+    files were already moved (renamed by hand); only what points at them follows."""
     if not mapping:
         return []
-    renamed_nodes = _node_renames(brain, mapping)
+    renamed_nodes = _node_renames(brain, mapping, moved=moved)
     files_before = _files(brain)
+    if moved:
+        files_before = (files_before - set(mapping.values())) | set(mapping)
     records = _records_by_path(brain)
     before = {}  # page -> its bytes before links were rewritten
-    for o, n in mapping.items():
-        dst = brain.vault / n
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        (brain.vault / o).replace(dst)
-    _prune_empty(brain, mapping)
+    if not moved:
+        for o, n in mapping.items():
+            dst = brain.vault / n
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            (brain.vault / o).replace(dst)
+        _prune_empty(brain, mapping)
 
     rewritten = []
     reverse = {n: o for o, n in mapping.items()}
@@ -225,8 +229,12 @@ def apply_moves(brain: Brain, mapping: dict[str, str]) -> list[str]:
             for o, n in mapping.items():
                 if o in table:
                     table[n] = table.pop(o)
-    if isinstance(brain.lock.get("ruled"), list):
-        brain.lock["ruled"] = [mapping.get(r, r) for r in brain.lock["ruled"]]
+    for key in ("ruled", "pages"):
+        table = brain.lock.get(key)
+        if isinstance(table, dict):
+            for o, n in mapping.items():
+                if o in table:
+                    table[n] = table.pop(o)
     brain.save_lock()
     rel_note = _move_relationships(brain, mapping)
     out = []
@@ -240,7 +248,7 @@ def apply_moves(brain: Brain, mapping: dict[str, str]) -> list[str]:
     return out
 
 
-def _node_renames(brain: Brain, mapping: dict[str, str]) -> dict[str, str]:
+def _node_renames(brain: Brain, mapping: dict[str, str], *, moved: bool = False) -> dict[str, str]:
     """Node pages a move renames in a flat brain (old name -> new): a node is named by its
     page, so renaming the page renames the node, head nodes included."""
     from brain import flat, structure
@@ -251,7 +259,7 @@ def _node_renames(brain: Brain, mapping: dict[str, str]) -> dict[str, str]:
     for o, n in mapping.items():
         if not (o.endswith(".md") and n.endswith(".md")) or flat.stem(o) == flat.stem(n):
             continue
-        front, _ = split_front_matter((brain.vault / o).read_text(encoding="utf-8", errors="replace"))
+        front, _ = split_front_matter((brain.vault / (n if moved else o)).read_text(encoding="utf-8", errors="replace"))
         if front.get("node") is True or flat.stem(o) in heads:
             out[flat.stem(o)] = flat.stem(n)
     return out

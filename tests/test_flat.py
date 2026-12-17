@@ -149,27 +149,74 @@ def test_flatten_needs_head_nodes_and_runs_once(brain_dir, wiki):
         flat.flatten(project.load(brain_dir))
 
 
-def test_renaming_a_page_keeps_links_and_renaming_a_node_keeps_its_members(brain_dir, wiki):
+def test_pages_renamed_by_hand_are_followed(brain_dir, wiki):
     flattened(brain_dir, wiki)
     v = brain_dir / "vault"
-    moves.move(project.load(brain_dir), "brain/Installing.md", "brain/Installation.md")
+    (v / "brain" / "Installing.md").rename(v / "brain" / "Installation.md")
+    out = "\n".join(structure.refresh(project.load(brain_dir)))
+    assert "renamed by hand: Installing -> Installation" in out
     assert "brain/Installation.md#requirements" in (v / "brain" / "Getting-started.md").read_text()
     b = project.load(brain_dir)
     assert b.lock["redirects"]["brain/Installing.md"] == "brain/Installation.md"
     assert "brain/Installation.md" in b.lock["sources"]["proj-wiki"]["files"]
-    out = moves.move(b, "brain/Guides.md", "brain/Tutorials.md")
-    assert any("node renamed (Guides -> Tutorials)" in line for line in out)
+    # a node: its pages follow, and it is not taken for a deleted node
+    (v / "brain" / "Guides.md").rename(v / "brain" / "Tutorials.md")
+    out = "\n".join(structure.refresh(project.load(brain_dir)))
+    assert "deleted" not in out
     assert front(v / "brain" / "Getting-started.md")["nodes"] == ["Tutorials"]
-    structure.refresh(project.load(brain_dir))
     assert "[Guides](brain/Tutorials.md)" in (v / "brain" / "workflows.md").read_text()
-    # a head node too: brain.yml and the nodes under it follow
-    moves.move(project.load(brain_dir), "brain/workflows.md", "brain/methods.md")
+    # a head node: brain.yml follows, and its page is not written again under the old name
+    (v / "brain" / "workflows.md").rename(v / "brain" / "methods.md")
+    structure.refresh(project.load(brain_dir))
     b = project.load(brain_dir)
     assert [n["name"] for n in structure.head_nodes(b)] == ["materials", "software", "methods"]
     assert front(v / "brain" / "Tutorials.md")["part_of"] == ["methods"]
-    structure.refresh(b)
     assert not (v / "brain" / "workflows.md").exists()
-    assert "[Guides](brain/Tutorials.md)" in (v / "brain" / "methods.md").read_text()
+
+
+def test_move_puts_pages_in_a_node(brain_dir, wiki, capsys):
+    from brain.cli import main
+    flattened(brain_dir, wiki)
+    v = brain_dir / "vault"
+    root = ["--root", str(brain_dir)]
+    assert main(root + ["move", "Scratch", "Data-analysis-*", "--to", "software"]) == 0
+    assert front(v / "brain" / "Scratch.md")["nodes"] == ["software"]
+    assert front(v / "brain" / "Data-analysis-(DA).md")["nodes"] == ["software"]
+    main(root + ["move", "Scratch", "--to", "materials", "--also"])
+    assert front(v / "brain" / "Scratch.md")["nodes"] == ["software", "materials"]
+    main(root + ["move", "Scratch", "--none"])
+    assert "nodes" not in front(v / "brain" / "Scratch.md")
+    # a node's page: the nodes it sits under, never under itself
+    main(root + ["move", "Guides", "--to", "software", "--to", "workflows"])
+    assert front(v / "brain" / "Guides.md")["part_of"] == ["software", "workflows"]
+    assert "[Guides](brain/Guides.md)" in (v / "brain" / "software.md").read_text()
+    capsys.readouterr()
+    assert main(root + ["move", "workflows", "--to", "Guides"]) == 1
+    assert "head node" in capsys.readouterr().err
+    assert main(root + ["move", "Scratch", "--to", "nowhere"]) == 1
+
+
+def test_changing_node_and_place_in_brain_yml_moves_pages(brain_dir, wiki):
+    from brain.cli import main
+    flattened(brain_dir, wiki)
+    v = brain_dir / "vault"
+    b = project.load(brain_dir)
+    source = b.config["sources"][0]
+    source["place"] = {"Guides/": "workflows/howtos"}
+    source["node"] = "software"
+    b.save_config()
+    structure.refresh(project.load(brain_dir))
+    assert front(v / "brain" / "Getting-started.md")["nodes"] == ["howtos"]
+    assert front(v / "brain" / "howtos.md")["part_of"] == ["workflows"]
+    assert front(v / "brain" / "Scratch.md")["nodes"] == ["software"]
+    # a page someone placed keeps its node when the rules change again
+    main(["--root", str(brain_dir), "move", "Scratch", "--to", "materials"])
+    b = project.load(brain_dir)
+    b.config["sources"][0]["node"] = "workflows"
+    b.save_config()
+    structure.refresh(project.load(brain_dir))
+    assert front(v / "brain" / "Scratch.md")["nodes"] == ["materials"]
+    assert front(v / "brain" / "Workflows-team-wiki.md")["nodes"] == ["workflows"]
 
 
 def test_deleting_a_node_takes_it_out_of_its_pages(brain_dir, wiki):
