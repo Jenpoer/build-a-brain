@@ -399,5 +399,6 @@ def test_site_draws_a_flat_brain_from_its_nodes(brain_dir, wiki):
     dest = site.prepare(b, site.template())
     explorer = json.loads((dest / "kb-explorer.json").read_text())
     assert explorer["rank"]["brain/workflows"] == 2 and "brain/Getting-started" in explorer["flat"]["pages"]
+    assert explorer["labels"]["brain"] == "Brain"
     assert 'ignorePatterns: [".trash"' in (dest / "quartz.config.ts").read_text()
     assert '"private"' not in (dest / "quartz.config.ts").read_text().split("ignorePatterns")[1].split("]")[0]

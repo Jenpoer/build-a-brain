@@ -143,13 +143,14 @@ def prepare(brain: Brain, src: Path) -> Path:
     if nodes and flat.is_flat(brain):
         # A flat brain looks as if it had folders: the explorer, breadcrumbs and home graph
         # are drawn from each page's nodes (`flat` below), under brain/<head node>/....
-        labels = {f"{flat.BRAIN}/{n['name']}": n["title"] for n in nodes}
+        # the folder holding everything is "Brain" in the explorer, whatever its page says
+        labels = {flat.BRAIN: "Brain", **{f"{flat.BRAIN}/{n['name']}": n["title"] for n in nodes}}
         rank = {f"{flat.BRAIN}/{n['name']}": i for i, n in enumerate(nodes)}
         data["flat"] = flat.site_data(brain)
         data["graph"] = {"links": bool((brain.config.get("graph") or {}).get("links", True))}
     elif nodes:
         # The home graph groups pages by head node, in brain.yml's order, named by title.
-        labels = {structure.node_dir(n["name"]): n["title"] for n in nodes}
+        labels = {structure.NODES: "Brain", **{structure.node_dir(n["name"]): n["title"] for n in nodes}}
         rank = {structure.node_dir(n["name"]): i for i, n in enumerate(nodes)}
     (dest / "kb-explorer.json").write_text(json.dumps({"rank": rank, "labels": labels, **data}, indent=1),
                                            encoding="utf-8")
