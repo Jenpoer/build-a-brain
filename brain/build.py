@@ -335,6 +335,7 @@ pages:
         python3 -m venv .brain-venv && .brain-venv/bin/pip install --quiet "$SPEC"
         BRAIN=.brain-venv/bin/brain
       fi
+      $BRAIN check
       $BRAIN site
   artifacts:
     paths: [public]

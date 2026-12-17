@@ -106,7 +106,7 @@ def connect(url: str, *, profile: str, user: str, share: list[str], machine: str
     if chosen:
         settings.remember_results(url, chosen[-1])
     return lines + [f"Remembered on this machine: `brain push-results` (with --add-group <group>, as "
-                    f"dftflow run calls it, or from cron) now pushes to {url} and every other brain "
+                    f"a workflow tool calls it, or from cron) now pushes to {url} and every other brain "
                     f"this machine is connected to"] + cron_hint(url)
 
 

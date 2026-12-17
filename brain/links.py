@@ -84,7 +84,7 @@ def _parse_destination(text: str, i: int) -> tuple[int, int] | None:
         if c == "\n":
             break
         if c in " \t":
-            # GitLab accepts spaces in wiki links, e.g. (Ferroelectrics/Landau analysis).
+            # GitLab accepts spaces in wiki links, e.g. (Guides/Getting started).
             # Keep going unless what follows is a link title: "...", '...' or (...).
             rest = text[j:].lstrip(" \t")
             if not rest or rest[0] in "\"'(\n" or rest[0] == ")":

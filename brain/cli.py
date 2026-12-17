@@ -7,6 +7,7 @@
   brain update [<id>...]         bring in changes from sources and connected databases
   brain move <page>... --to <node>  put pages in a node (folder brain: move a page or folder)
   brain flatten                  turn a brain organised by folders into a flat one (nodes, not folders)
+  brain check                    check links and reviewed connections resolve (CI runs it)
   brain share <note>             make a private note (vault/private/) a normal page
   brain prune [<id>]             remove pages deleted in their source (unedited, unlinked)
   brain connect aiida ...        connect an AiiDA profile (results on the Datasets page)
@@ -146,6 +147,16 @@ def cmd_move(args) -> int:
             print("\n".join(structure.refresh(project.load(args.root))))
         return 0
     return history.run(brain, "move", perform)
+
+
+def cmd_check(args) -> int:
+    from brain import check
+    errors, counts = check.check(project.load(args.root))
+    for e in errors:
+        print(f"PROBLEM {e}")
+    print(f"{counts['pages']} pages, {counts['connections']} reviewed connections, {counts['aliases']} aliases: "
+          + (f"{len(errors)} problems" if errors else "all links and connections resolve"))
+    return 1 if errors else 0
 
 
 def cmd_flatten(args) -> int:
@@ -424,6 +435,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--none", action="store_true", help="flat: take them out of every node")
     p.add_argument("--dry-run", action="store_true", help="show what would change")
     p.set_defaults(func=cmd_move)
+
+    p = sub.add_parser("check", help="check that every link and reviewed connection resolves and "
+                       "pages have titles (CI runs it before building the site)")
+    p.set_defaults(func=cmd_check)
 
     p = sub.add_parser("flatten", help="turn a brain organised by folders (vault/nodes/...) into a flat "
                        "one: every page in vault/brain/, folders become nodes, links follow")
