@@ -651,16 +651,38 @@ opens.
 | `quartz.layout.ts` | What is on each page: the sidebar's search and explorer, the local graph, the table of contents, backlinks, breadcrumbs. Also the top bar and the home page, below |
 | `logo.svg` or `logo.png` | The logo top left (optional; without one, the built-in mark): `brain site --customize logo.png` |
 
-Colours come from the `theme` in `quartz.config.ts` (build-a-brain's default is green).
-`custom.scss` is applied after it, so colours set there win, e.g.:
+#### Colours
+
+Colours are CSS variables, each with a light-mode and a dark-mode value:
+
+| Variable | Used for |
+|---|---|
+| `--light` | Page background |
+| `--lightgray` | Borders, dividers |
+| `--gray` | Muted text, graph links |
+| `--darkgray` | Body text |
+| `--dark` | Headings, strong text |
+| `--secondary` | The accent: links, the site title, the current tab, and on the home page the buttons, the graph's colours and the built-in logo |
+| `--tertiary` | A second accent: hovered and visited links, the logo's lines |
+| `--highlight` | Background behind highlighted blocks |
+| `--textHighlight` | `==marked==` text |
+
+To change a brain's colour scheme, `--secondary` (and `--tertiary`) is usually enough.
+
+Where they are set, each overriding the one before, so your files always win:
+
+1. build-a-brain's defaults (green);
+2. the `theme` section of `site/quartz.config.ts` (`colors.lightMode` and `colors.darkMode`);
+3. `site/custom.scss`, applied last:
 
 ```scss
 :root { --secondary: #c0392b; --tertiary: #e67e22; }                      /* light mode */
 :root[saved-theme="dark"] { --secondary: #ff7b6b; --tertiary: #ffb36b; }  /* dark mode */
 ```
 
-`secondary` is the accent: links, the tabs, and the home page's buttons, graph colours and
-built-in logo all follow it.
+Set colours in one of the two files: if both set the same colour, `custom.scss` wins. A
+downloaded Quartz theme goes in `custom.scss` (`brain site --customize <theme>.scss`).
+`brain` never changes colours in your files.
 
 In `site/quartz.layout.ts`:
 
@@ -685,12 +707,15 @@ gone if the browser's data is cleared.
 
 How `site/` behaves:
 
-- Every build uses it: `brain site` on your computer, and CI for the published site.
+- Every build uses it: `brain site` on your computer straight away, and CI for the
+  published site once the files are shared with `brain sync`.
+- Your files take precedence over build-a-brain's: nothing needs switching on.
 - A file you never changed follows build-a-brain: when build-a-brain's default improves,
   `brain update` or `brain site` updates it. A file you changed is yours and is never
   overwritten.
 - Delete a file to go back to the default: the next build writes it again.
-- `brain` still fills in the title, the address, the tabs and the node data in your files.
+- `brain` still fills in the title, the address, the tabs and the node data in your files
+  (never colours or styles).
   If your file has no line for one of them, the build carries on and says what it could
   not set.
 
