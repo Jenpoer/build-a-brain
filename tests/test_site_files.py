@@ -71,3 +71,13 @@ def test_tabs_in_brain_yml(brain_dir, wiki):
     b.save_config()
     with pytest.raises(BrainError, match="no page `brain/nowhere`"):
         site.tabs_for(project.load(brain_dir))
+
+def test_a_brains_own_colours_win_over_the_theme():
+    # Quartz writes the theme's colours (quartz.config.ts) as `:root { ... }`; they must come
+    # before the stylesheets, so a plain `:root { --secondary: ... }` in custom.scss wins.
+    theme = (site.template() / "quartz" / "util" / "theme.ts").read_text(encoding="utf-8")
+    body = theme[theme.index("export function joinStyles"):]
+    assert body.index(":root {") < body.index("${stylesheet.join")
+    # and the home page's accent is the theme's, not a colour of its own
+    scss = (site.template() / "quartz" / "components" / "styles" / "brain.scss").read_text(encoding="utf-8")
+    assert "--b-accent: var(--secondary);" in scss

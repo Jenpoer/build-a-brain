@@ -651,6 +651,17 @@ opens.
 | `quartz.layout.ts` | What is on each page: the sidebar's search and explorer, the local graph, the table of contents, backlinks, breadcrumbs. Also the top bar and the home page, below |
 | `logo.svg` or `logo.png` | The logo top left (optional; without one, the built-in mark): `brain site --customize logo.png` |
 
+Colours come from the `theme` in `quartz.config.ts` (build-a-brain's default is green).
+`custom.scss` is applied after it, so colours set there win, e.g.:
+
+```scss
+:root { --secondary: #c0392b; --tertiary: #e67e22; }                      /* light mode */
+:root[saved-theme="dark"] { --secondary: #ff7b6b; --tertiary: #ffb36b; }  /* dark mode */
+```
+
+`secondary` is the accent: links, the tabs, and the home page's buttons, graph colours and
+built-in logo all follow it.
+
 In `site/quartz.layout.ts`:
 
 ```ts
