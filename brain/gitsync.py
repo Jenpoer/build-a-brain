@@ -19,7 +19,7 @@ from brain.project import Brain, BrainError, git
 MARKER = "<<<<<<< "
 
 
-def sync(brain: Brain, message: str | None = None, *, on_commit=None) -> list[str]:
+def sync(brain: Brain, message: str | None = None, *, on_commit=None, silent: bool = False) -> list[str]:
     root, out = brain.root, []
     if git(root, "rev-parse", "--git-dir").returncode != 0:
         raise BrainError(f"{root} is not a git repository")
@@ -41,6 +41,9 @@ def sync(brain: Brain, message: str | None = None, *, on_commit=None) -> list[st
     from brain import flat
     if flat.is_flat(brain):
         out += flat.secure_private(brain)  # private notes never reach a commit
+        from brain import licences
+        kept, _unreadable = licences.keep_private(brain)  # nor published papers that are not open access
+        out += [] if silent else kept
     git(root, "add", "-A", check=True)
     leaked = [f for f in git(root, "diff", "--cached", "--name-only").stdout.split("\n")
               if f.startswith(f"vault/{flat.PRIVATE}/")]

@@ -298,10 +298,10 @@ def tidy_files(brain: Brain, *, dry_run: bool = False) -> tuple[list[str], list[
     return [f"{len(mapping)} files {'would move' if dry_run else 'moved'} beside the pages that use them"], unused
 
 
-def refresh(brain: Brain, *, dry_run: bool = False) -> list[str]:
+def refresh(brain: Brain, *, dry_run: bool = False, silent: bool = False) -> list[str]:
     from brain import flat
     if flat.is_flat(brain):
-        return flat.refresh(brain, dry_run=dry_run)
+        return flat.refresh(brain, dry_run=dry_run, silent=silent)
     nodes = head_nodes(brain)
     if not nodes:
         return []

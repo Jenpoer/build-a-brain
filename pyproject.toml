@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Build and share a team's knowledge brain from wikis, repositories, files and AiiDA, as an Obsidian vault and a Quartz website"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["PyYAML>=6"]
+dependencies = ["PyYAML>=6", "pypdf>=4"]
 
 [project.optional-dependencies]
 aiida = ["aiida-core>=2.4"]
