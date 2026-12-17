@@ -47,6 +47,7 @@ const topNav = Component.TopNav({
     { label: "Datasets", slug: "datasets/index", match: ["datasets/"] },
   ],
   right: [Component.Darkmode()],
+  align: "left", // where the tabs sit: "left" (next to the title), "center" or "right"
 })
 
 // Search and the explorer, on every page except Home (Home is the full-width graph
@@ -78,6 +79,8 @@ export const defaultContentPageLayout: PageLayout = {
   beforeBody: [
     Component.ConditionalRender({ component: Component.Breadcrumbs(), condition: notHome }),
     Component.ConditionalRender({ component: Component.ArticleTitle(), condition: notHome }),
+    // A star to bookmark the page (kept in each reader's browser) for the home page's shortcuts
+    Component.ConditionalRender({ component: Component.Bookmark(), condition: notHome }),
     Component.ConditionalRender({ component: Component.ContentMeta(), condition: notHome }),
     Component.ConditionalRender({ component: Component.TagList(), condition: notHome }),
     // Home page only: the full graph of pages and links, with search.
@@ -87,6 +90,11 @@ export const defaultContentPageLayout: PageLayout = {
         rank: explorerData.rank,
         suggestions: [],
         graph: explorerData.graph ?? { links: true },
+        legend: true, // the buttons for each head node under the graph
+        stats: true, // the line counting pages and connections
+        // rows of links under the search box, from each reader's own browser:
+        // "bookmarks" (starred pages), "recent" (last visited), "frequent" (most visited)
+        shortcuts: ["bookmarks", "recent"],
       }),
       condition: isHome,
     }),

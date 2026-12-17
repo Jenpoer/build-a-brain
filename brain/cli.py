@@ -313,6 +313,9 @@ def cmd_site(args) -> int:
         print(build.runner_steps(remote, args.ci))
         print("Run `brain sync` to share the CI file.")
         return 0
+    if args.customize:
+        print("\n".join(site.customize(brain, args.customize)))
+        return 0
     print(site.build(brain, serve=args.serve, port=args.port))
     return 0
 
@@ -504,6 +507,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("site", help="build the website into public/ (needs Node 22)")
     p.add_argument("--serve", action="store_true", help="serve it at http://localhost:PORT")
     p.add_argument("--port", type=int, default=8080)
+    p.add_argument("--customize", nargs="+", metavar="FILE", help="use these files for the site: a .scss or "
+                   ".css file (e.g. a Quartz theme) replaces site/custom.scss, a quartz.config.ts or "
+                   "quartz.layout.ts the brain's copy, a .svg or .png becomes the logo")
     p.add_argument("--ci", metavar="ADDRESS", help="instead of building: write the GitLab Pages CI file "
                    "for publishing at ADDRESS, and show how to give the brain a runner")
     p.set_defaults(func=cmd_site)

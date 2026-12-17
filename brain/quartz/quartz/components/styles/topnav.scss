@@ -50,6 +50,20 @@
     }
   }
 }
+.topnav-logo {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  flex: none;
+}
+// align in TopNav's options (site/quartz.layout.ts)
+.topnav--center .topnav-tabs,
+.topnav--right .topnav-tabs {
+  margin-left: auto;
+}
+.topnav--right .topnav-right {
+  margin-left: 0;
+}
 .topnav-tabs {
   display: flex;
   gap: 2px;

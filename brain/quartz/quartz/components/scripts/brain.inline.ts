@@ -43,6 +43,41 @@ type BrainCfg = {
   labels: Record<string, string>
   rank: Record<string, number>
   graph?: { links: boolean }
+  shortcuts?: string[]
+  shortcutCount?: number
+}
+
+// Rows of links under the search box from this browser's bookmarks and visits (written by
+// the Bookmark component's script): pages people come back to, without searching.
+function renderShortcuts(root: HTMLElement, index: Record<string, ContentDetails>, cfg: BrainCfg) {
+  const box = root.querySelector(".brain-shortcuts") as HTMLElement | null
+  if (!box) return
+  const read = <T,>(key: string, fallback: T): T => {
+    try {
+      return JSON.parse(localStorage.getItem(key) ?? "") ?? fallback
+    } catch {
+      return fallback
+    }
+  }
+  const visits = read<Record<string, { n: number; t: number }>>("brain-visits", {})
+  const max = cfg.shortcutCount ?? 6
+  const lists: Record<string, [string, string[]]> = {
+    bookmarks: ["Bookmarked", read<string[]>("brain-bookmarks", [])],
+    recent: ["Recently visited", Object.keys(visits).sort((a, b) => visits[b].t - visits[a].t)],
+    frequent: ["Most visited", Object.keys(visits).sort((a, b) => visits[b].n - visits[a].n)],
+  }
+  const here = getFullSlug(window)
+  const rows = (cfg.shortcuts ?? [])
+    .filter((k) => k in lists)
+    .map((k) => {
+      const [label, slugs] = lists[k]
+      const items = slugs.filter((s) => s in index).slice(0, max)
+      if (!items.length) return ""
+      return `<div class="brain-shortcut-row"><span class="brain-shortcut-label">${esc(label)}</span>${items
+        .map((s) => `<a class="brain-sg internal" href="${resolveRelative(here, s as FullSlug)}">${esc(index[s].title || s)}</a>`)
+        .join("")}</div>`
+    })
+  box.innerHTML = rows.join("")
 }
 
 const LOOSE = "_loose" // pages in no node yet
@@ -354,6 +389,7 @@ async function setupBrain(root: HTMLElement) {
   const on = { signal: ac.signal }
 
   const href = (n: Node) => resolveRelative(currentSlug, n.id as FullSlug)
+  renderShortcuts(root, index, cfg)
 
   const orphans = nodes.filter((n) => n.kind === "page" && n.nb.length === 0).length
   $(".brain-stats").textContent =

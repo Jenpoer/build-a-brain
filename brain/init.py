@@ -112,6 +112,8 @@ def init(path: Path, title: str | None = None, remote: str | None = None) -> str
         target = path / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8", newline="\n")
+    from brain import site
+    site.ensure_site_files(brain)   # site/: the template files people change
     if not (path / ".git").exists():
         git(path, "init", "--quiet", "-b", "main", check=True)
     git(path, "add", "-A", check=True)
