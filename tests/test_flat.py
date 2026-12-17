@@ -182,7 +182,7 @@ def test_move_puts_pages_in_a_node(brain_dir, wiki, capsys):
     assert main(root + ["move", "Scratch", "Data-analysis-*", "--to", "software"]) == 0
     assert front(v / "brain" / "Scratch.md")["nodes"] == ["software"]
     assert front(v / "brain" / "Data-analysis-(DA).md")["nodes"] == ["software"]
-    main(root + ["move", "Scratch", "--to", "materials", "--also"])
+    main(root + ["move", "Scratch", "--add-node", "materials"])
     assert front(v / "brain" / "Scratch.md")["nodes"] == ["software", "materials"]
     main(root + ["move", "Scratch", "--none"])
     assert "nodes" not in front(v / "brain" / "Scratch.md")

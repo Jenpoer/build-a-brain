@@ -126,9 +126,12 @@ def cmd_move(args) -> int:
     brain = project.load(args.root)
     if flat.is_flat(brain):
         def run(b, dry_run=False):
-            return flat.move(b, args.paths, args.to or [], also=args.also, none=args.none, dry_run=dry_run)
+            if args.to and args.add_node:
+                raise BrainError("use --to (replace the page's nodes) or --add-node (add to them), not both")
+            return flat.move(b, args.paths, args.add_node or args.to or [], also=bool(args.add_node),
+                             none=args.none, dry_run=dry_run)
     else:
-        if len(args.paths) != 2 or args.to or args.also or args.none:
+        if len(args.paths) != 2 or args.to or args.add_node or args.none:
             raise BrainError("in a brain organised by folders: `brain move <path> <folder or new path>`")
 
         def run(b, dry_run=False):
@@ -416,7 +419,8 @@ def build_parser() -> argparse.ArgumentParser:
                    "\"Convergence-*\"); folder brain: the path to move, then the folder or new path")
     p.add_argument("--to", action="append", metavar="NODE", help="flat: the node to put them in "
                    "(repeat for several); for a node's page, the node(s) it sits under")
-    p.add_argument("--also", action="store_true", help="flat: add the node, keeping the ones they are in")
+    p.add_argument("--add-node", action="append", metavar="NODE", help="flat: add this node, keeping the "
+                   "ones they are in (repeat for several)")
     p.add_argument("--none", action="store_true", help="flat: take them out of every node")
     p.add_argument("--dry-run", action="store_true", help="show what would change")
     p.set_defaults(func=cmd_move)
