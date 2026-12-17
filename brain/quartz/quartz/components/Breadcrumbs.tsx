@@ -59,13 +59,14 @@ export default ((opts?: Partial<BreadcrumbOptions>) => {
       return null
     }
 
-    // A flat brain: Home > Brain > the page's nodes (head node first) > the page.
+    // A flat brain: Home > Brain > the page's nodes (head node first) > the page, whatever
+    // folders under brain/ the page sits in (unless `sidebar: directories`).
     const flat = brainData()
-    if (flat && fileData.slug!.startsWith("brain/") && pathNodes.length === 3) {
+    if (flat && flat.sidebar !== "directories" && fileData.slug!.startsWith("brain/") && pathNodes.length >= 3) {
       const titleOf = (slug: string) =>
         allFiles.find((f) => f.slug === slug)?.frontmatter?.title ?? slug.split("/").pop()!
       const chain = nodeChain(flat, fileData.slug!).filter((s) => s !== fileData.slug)
-      pathNodes.splice(2, 0, ...chain.map((s) => ({ displayName: titleOf(s), slug: s }) as any))
+      pathNodes.splice(2, pathNodes.length - 3, ...chain.map((s) => ({ displayName: titleOf(s), slug: s }) as any))
     }
 
     const crumbs: CrumbData[] = pathNodes.map((node, idx) => {

@@ -16,9 +16,11 @@ export type BrainPage = {
   related: string[] // suggested connections (shared words)
   relations: Array<{ target: string; type: string; reason: string }> // reviewed connections
   private: boolean // a private note (this computer only)
+  sidebar?: "nodes" | "directories" // `sidebar` in brain.yml (the same for every page)
 }
 
 export type BrainData = {
+  sidebar?: "nodes" | "directories"
   pages: Record<string, BrainPage>
   nodes: Record<string, string> // node name -> its page's address
   heads: string[]

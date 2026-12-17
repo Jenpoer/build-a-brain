@@ -376,6 +376,11 @@ to (images, plots, scripts), and material dropped in to be harvested (a paper, a
 spreadsheet of results, slides). A document no page uses yet is listed under "Files to
 harvest" in `knowledge/tasks.md`: an AI assistant (or you) writes a note page for it,
 with `harvested_from: raw/<file>`, a summary and key values, in the node it belongs to.
+The note's path follows the file's folders, so you can keep both organised the same way:
+`raw/project_1/source_files/report.pdf` gets `brain/project_1/source_files/report.md`.
+Folders under `vault/brain/` are only for finding files: a page's place in the brain still
+comes from its `nodes`, and moving it between folders changes nothing else.
+
 Other files no page uses are listed under "Files no page uses". Replace a harvested file
 with a new version and `brain update` lists it under "Files to harvest again", with the
 note to update, until the note changes too.
@@ -454,6 +459,11 @@ groups pages by head node. Pages in no node float in the middle. Suggested lines
 pages, suggested nodes) are dashed; links, reviewed connections
 (`knowledge/relationships.json`) and confirmed nodes are solid. `graph: {links: false}`
 in `brain.yml` draws only reviewed connections and nodes.
+
+The sidebar and breadcrumbs follow nodes, whatever folders pages sit in under
+`vault/brain/`. To browse the folders instead (for example notes kept in the same folders
+as their files in `vault/raw/`), set `sidebar: directories` in `brain.yml`; the graph and the
+node page lists still follow nodes.
 
 **Reviewed connections** are typed links between pages, each with a reason, kept in
 `knowledge/relationships.json`:

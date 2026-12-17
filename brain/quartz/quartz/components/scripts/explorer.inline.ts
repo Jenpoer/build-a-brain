@@ -34,10 +34,14 @@ function flatEntries(
 ): [FullSlug, ContentDetails][] {
   real = new Map()
   currentVirtual = new Set()
-  if (!entries.some(([, d]) => d.brain)) return entries
+  // `sidebar: directories` in brain.yml: the real folders, as Quartz draws them
+  if (!entries.some(([, d]) => d.brain) || entries.some(([, d]) => d.brain?.sidebar === "directories"))
+    return entries
   const byNode = new Map<string, [FullSlug, ContentDetails]>()
   for (const e of entries) if (e[1].brain?.node) byNode.set(e[1].brain.node, e)
-  const seg = (slug: string) => slug.split("/").pop()!
+  // A page's key in the tree: its whole path under brain/, so two pages with the same file
+  // name in different folders never hide each other (the sidebar shows titles, not keys).
+  const seg = (slug: string) => slug.replace(/^(brain|private)\//, "").replace(/\//g, "~")
   const memo = new Map<string, string[]>()
   function folders(name: string, seen: Set<string>): string[] {
     if (memo.has(name)) return memo.get(name)!

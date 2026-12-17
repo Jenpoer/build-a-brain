@@ -118,7 +118,7 @@ export const ContentIndex: QuartzEmitterPlugin<Partial<Options>> = (opts) => {
               : undefined,
             date: date,
             description: file.data.description ?? "",
-            ...(flat?.pages[slug] ? { brain: flat.pages[slug] } : {}),
+            ...(flat?.pages[slug] ? { brain: { ...flat.pages[slug], sidebar: flat.sidebar ?? "nodes" } } : {}),
           })
         }
       }
