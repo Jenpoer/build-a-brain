@@ -76,6 +76,8 @@ CONFIG_HEADER = """\
 #   name, title (tab name; default from the name), description (what belongs there: an
 #   AI assistant following AGENTS.md uses it to place pages)
 # graph        flat: {links: false} draws only reviewed connections and nodes on the home graph
+# publish      PDFs under vault/raw/ to share although they look like papers without an
+#   open-access licence (brain update keeps those in vault/private/ otherwise)
 # sidebar      flat: nodes (default: the sidebar and breadcrumbs follow nodes) or directories
 #   (the folders under vault/brain/, e.g. notes that follow vault/raw/'s folders)
 # paths        folder names: contents (default contents), database (default database);

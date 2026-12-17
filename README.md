@@ -381,6 +381,24 @@ The note's path follows the file's folders, so you can keep both organised the s
 Folders under `vault/brain/` are only for finding files: a page's place in the brain still
 comes from its `nodes`, and moving it between folders changes nothing else.
 
+**Papers that are not open access stay private.** A PDF in `vault/raw/` that looks like a
+published paper (a DOI, a publisher, a copyright notice) but has no open-access licence
+(Creative Commons, "open access") is moved by `brain update` and `brain sync` to the same
+folders under `vault/private/`: it is never committed or published, and backing up
+`vault/private/` keeps it. Both commands list the PDFs they moved (`--silent` leaves that
+out). Your own documents (no DOI or publisher) are published as usual. If the check gets a
+paper wrong, list it under `publish:` in `brain.yml`:
+
+```yaml
+publish: [raw/project_1/literature/some-paper.pdf]
+```
+
+A note about a private paper can still be a shared page: it cites the paper (title,
+authors, DOI) with `harvested_from: private/<file>`, but does not link the file, which is
+not on the site (`brain check` reports such a link). When the publisher reserves text and
+data mining or AI-training rights, an AI assistant writes the citation only and leaves the
+summary to a person.
+
 Other files no page uses are listed under "Files no page uses". Replace a harvested file
 with a new version and `brain update` lists it under "Files to harvest again", with the
 note to update, until the note changes too.

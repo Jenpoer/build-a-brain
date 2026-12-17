@@ -84,7 +84,7 @@ def _update(args) -> int:
     if newly_gone and not args.dry_run:
         _ask_prune(args, newly_gone)
     if not args.new_only:
-        for line in structure.refresh(project.load(args.root), dry_run=args.dry_run):
+        for line in structure.refresh(project.load(args.root), dry_run=args.dry_run, silent=args.silent):
             print(line)
     from brain import flat
     b = project.load(args.root)
@@ -238,7 +238,7 @@ def cmd_sync(args) -> int:
         def committed(commit):
             record["sync_commit"] = commit
             history._save(brain, record)
-        return gitsync.sync(brain, args.message, on_commit=committed)
+        return gitsync.sync(brain, args.message, on_commit=committed, silent=args.silent)
     for line in history.run(brain, "sync", perform):
         print(line)
     return 0
@@ -421,6 +421,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("update", help="bring in changes from sources and connected databases")
     p.add_argument("ids", nargs="*", help="source or connection ids (default: all)")
     p.add_argument("--new-only", action="store_true", help="only add new pages; refresh nothing")
+    p.add_argument("--silent", action="store_true", help="don't list the PDFs kept private because they "
+                   "are not open access")
     p.add_argument("--dry-run", action="store_true", help="show what would change")
     p.set_defaults(func=cmd_update)
 
@@ -489,6 +491,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("sync", help="share your changes and get everyone else's (git pull + push)")
     p.add_argument("-m", "--message", help="commit message")
+    p.add_argument("--silent", action="store_true", help="don't list the PDFs kept private because they "
+                   "are not open access")
     p.set_defaults(func=cmd_sync)
 
     sub.add_parser("history", help="list local update/sync checkpoints").set_defaults(func=cmd_history)

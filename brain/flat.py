@@ -733,7 +733,7 @@ def drop_deleted_nodes(brain: Brain) -> list[str]:
             f"{changed} pages (they keep their other nodes, or get suggestions)"]
 
 
-def refresh(brain: Brain, *, dry_run: bool = False) -> list[str]:
+def refresh(brain: Brain, *, dry_run: bool = False, silent: bool = False) -> list[str]:
     """`brain update` for a flat brain: suggest nodes for loose pages, related pages,
     each node's page list, the Brain and contents pages, and the task list."""
     from brain import structure, upstream
@@ -741,6 +741,9 @@ def refresh(brain: Brain, *, dry_run: bool = False) -> list[str]:
     if not dry_run:
         pre += structure.apply_paths(brain)
         pre += secure_private(brain)
+        from brain import licences
+        kept, unreadable = licences.keep_private(brain)   # published, not open access: private
+        pre += [] if silent else kept
         pre += follow_renames(brain)
         from brain import moves
         pre += moves.follow_redirects(brain)
@@ -866,11 +869,14 @@ def refresh(brain: Brain, *, dry_run: bool = False) -> list[str]:
 
     limit = int(brain.config.get("task_limit") or structure.TASK_LIMIT)
     harvest, unused_files = _raw_tasks(brain)
+    if dry_run:
+        unreadable = []
     again = [] if dry_run else harvest_changes(brain, texts)
     tasks = {
         "possible nodes": _possible_nodes(content, fronts, titles, index, nodes, shared, texts)[:limit],
         "to harvest": harvest[:limit],
         "harvest again": again[:limit],
+        "licence unknown": [f"- `{f}`" for f in unreadable][:limit],
         "unknown nodes": [f"- `{n}`, used by {', '.join(f'`{p}`' for p in sorted(ps)[:5])}"
                           for n, ps in sorted(unknown.items())],
         "deleted upstream": upstream.describe_gone(brain)[:limit],
@@ -1073,6 +1079,8 @@ def _tasks_page(tasks: dict[str, list[str]]) -> str:
                            "and that no node holds yet. If a group is one topic, make it a node: a page "
                            "with `node: true` and `part_of: [<node>]`, and add its name to the pages' "
                            "`nodes`. Leave a group that is not one topic."),
+        "licence unknown": ("PDFs whose licence could not be read", "They are published as usual. If one "
+                            "is a paper that is not open access, move it to the same folders under vault/private/."),
         "harvest again": ("Files to harvest again", "Files that changed since their note was written. Update "
                           "each note (summary, key values) from the new file; `brain update` then stops listing it."),
         "to harvest": ("Files to harvest", f"Documents in vault/{FILES}/ that no page uses yet. For each, "
@@ -1210,6 +1218,11 @@ When asked to update the brain:
      sits under>]` and a short description, and add its name to its pages' `nodes`.
    - **Files to harvest again**: the file changed since its note was written: update the
      note's summary and key values from the new file.
+   - **Papers kept private**: `brain update` moves a published PDF that is not open access
+     to the same folders under `vault/private/`. Its note can be a shared page, but it cites
+     the paper (title, authors, journal, DOI) with `harvested_from: private/<file>` and never
+     links the file. If the PDF reserves text and data mining or AI-training rights, write
+     the citation only and leave the summary and key values to a person.
    - **Files to harvest**: for each document, write a note page at the path given after
      `->` (it follows the file's folders: `raw/project_1/report.pdf` ->
      `brain/project_1/report.md`). Folders under `vault/brain/` only help people find

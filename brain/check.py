@@ -73,8 +73,11 @@ def check(brain: Brain) -> tuple[list[str], dict]:
             path = split_anchor(dest)[0]
             if not path.strip():
                 continue
-            if _resolve(path, posixpath.dirname(p), files) is None:
+            found = _resolve(path, posixpath.dirname(p), files)
+            if found is None:
                 errors.append(f"{p}: link to `{unquote(path)}`, which does not exist")
+            elif found[0].startswith("private/") and not p.startswith("private/"):
+                errors.append(f"{p}: link to `{found[0]}`, which is private (not published): cite it instead")
 
     names = {p[:-3].lower() for p in pages} | {posixpath.basename(p)[:-3].lower() for p in pages}
     aliases: dict[str, str] = {}
