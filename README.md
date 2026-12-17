@@ -469,8 +469,10 @@ nodes (one folder per source). `brain undo` puts everything back at any step.
    `brain.lock` (so `brain update` keeps refreshing pages from their source) and
    `knowledge/relationships.json` follow. Folders under `vault/nodes/` become nodes, with
    the pages in them as members; the rules above give the other pages their nodes; pages
-   with neither are in no node. Two pages with the same name get their folder's name added
-   (`Defects-FePt.md`).
+   with neither are in no node. Pages keep their file names; when two pages have the same
+   name (without case), the second is named after its title
+   (`Ferroelectricity-and-recording.md`), or, if that is taken too, `<node> - <title>.md`
+   (`DFT - Defects.md`). `--dry-run` lists them; rename any you like afterwards.
 
 4. Look at it (`brain site --serve`), then ask your AI assistant to "update the brain": it
    puts pages in no node into nodes and makes the "Possible nodes" in `knowledge/tasks.md`

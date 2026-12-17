@@ -312,7 +312,8 @@ def flatten(brain: Brain, *, dry_run: bool = False) -> list[str]:
                    if n.endswith(".md") and n != BRAIN_PAGE and stem(n) != (stem(o) if stem(o) != "index" else
                                                          posixpath.basename(posixpath.dirname(o)))]
         if renamed:
-            summary.append(f"{len(renamed)} pages get a longer name, because another page has theirs:")
+            summary.append(f"{len(renamed)} pages are named after their title, because another page has "
+                           f"their name (\"<node> - <title>\" when the title is taken too):")
             summary += renamed[:40] + ([f"  ... {len(renamed) - 40} more"] if len(renamed) > 40 else [])
         return summary + ["(dry run, nothing changed)"]
 
