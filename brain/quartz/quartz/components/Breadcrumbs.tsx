@@ -3,6 +3,7 @@ import breadcrumbsStyle from "./styles/breadcrumbs.scss"
 import { FullSlug, SimpleSlug, resolveRelative, simplifySlug } from "../util/path"
 import { classNames } from "../util/lang"
 import { trieFromAllFiles } from "../util/ctx"
+import { brainData, nodeChain } from "../util/brainData"
 
 type CrumbData = {
   displayName: string
@@ -56,6 +57,15 @@ export default ((opts?: Partial<BreadcrumbOptions>) => {
 
     if (!pathNodes) {
       return null
+    }
+
+    // A flat brain: Home > Brain > the page's nodes (head node first) > the page.
+    const flat = brainData()
+    if (flat && fileData.slug!.startsWith("brain/") && pathNodes.length === 3) {
+      const titleOf = (slug: string) =>
+        allFiles.find((f) => f.slug === slug)?.frontmatter?.title ?? slug.split("/").pop()!
+      const chain = nodeChain(flat, fileData.slug!).filter((s) => s !== fileData.slug)
+      pathNodes.splice(2, 0, ...chain.map((s) => ({ displayName: titleOf(s), slug: s }) as any))
     }
 
     const crumbs: CrumbData[] = pathNodes.map((node, idx) => {

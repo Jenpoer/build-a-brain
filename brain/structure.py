@@ -152,6 +152,10 @@ def configure(brain: Brain, new: list) -> list[str]:
     _order_config(brain)
     brain.save_config()
 
+    from brain import flat
+    if flat.is_flat(brain):
+        out += apply_paths(brain) + flat.ensure_pages(brain)
+        return out + ["Next: `brain update` (or ask your AI assistant to update the brain)."]
     for n in nodes.values():
         page = brain.vault / node_dir(n["name"]) / "index.md"
         if not page.exists():
@@ -181,8 +185,8 @@ def configure(brain: Brain, new: list) -> list[str]:
 
 
 def _order_config(brain: Brain) -> None:
-    """Keep brain.yml readable: title, base_url, head_nodes, then the rest."""
-    first = ["title", "base_url", "head_nodes"]
+    """Keep brain.yml readable: title, base_url, layout, head_nodes, then the rest."""
+    first = ["title", "base_url", "layout", "head_nodes"]
     cfg = brain.config
     brain.config = {**{k: cfg[k] for k in first if k in cfg}, **{k: v for k, v in cfg.items() if k not in first}}
 
@@ -295,6 +299,9 @@ def tidy_files(brain: Brain, *, dry_run: bool = False) -> tuple[list[str], list[
 
 
 def refresh(brain: Brain, *, dry_run: bool = False) -> list[str]:
+    from brain import flat
+    if flat.is_flat(brain):
+        return flat.refresh(brain, dry_run=dry_run)
     nodes = head_nodes(brain)
     if not nodes:
         return []

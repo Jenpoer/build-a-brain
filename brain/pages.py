@@ -39,12 +39,78 @@ def set_block(text: str, name: str, content: str | None, *, after: str | None = 
     return text.rstrip("\n") + "\n\n" + new + "\n"
 
 
+# Front-matter keys the brain owns, not the page's source: which nodes a page belongs to
+# (set by people, AI assistants or `brain update`), and what makes a page a node. Like
+# generated sections, they never make an imported page count as edited, and `brain update`
+# keeps them when it refreshes the page from its source.
+BRAIN_KEYS = ("nodes", "suggested_nodes", "node", "part_of")
+
+
+def _front_bounds(text: str) -> tuple[int, int] | None:
+    """(start, end) of the front matter's YAML lines, if the page has front matter."""
+    if not text.startswith("---\n"):
+        return None
+    end = text.find("\n---", 3)
+    return (4, end + 1) if end != -1 else None
+
+
+def strip_keys(text: str, keys=BRAIN_KEYS) -> str:
+    """The page without the given top-level front-matter keys (their lines and any
+    indented or `- ` lines below them). Nothing else changes."""
+    bounds = _front_bounds(text)
+    if not bounds:
+        return text
+    start, end = bounds
+    lines = text[start:end].splitlines(keepends=True)
+    out, skipping = [], False
+    for line in lines:
+        top = re.match(r"([A-Za-z_][\w-]*)\s*:", line)
+        if top and not line[:1].isspace():
+            skipping = top.group(1) in keys
+        elif not (line.startswith((" ", "\t", "-")) and skipping):
+            skipping = False
+        if not skipping:
+            out.append(line)
+    return text[:start] + "".join(out) + text[end:]
+
+
+def set_front(text: str, **values) -> str:
+    """Set (or, with None or an empty list, remove) top-level front-matter keys, keeping
+    every other line as it is. A page without front matter gets some."""
+    text = strip_keys(text, tuple(values))
+    add = {k: v for k, v in values.items() if v not in (None, [], "")}
+    if not add:
+        return text
+    lines = ""
+    for key, value in add.items():  # lists on one line (`nodes: [a, b]`), the rest as usual
+        if isinstance(value, (list, tuple)):
+            flow = yaml.safe_dump(list(value), allow_unicode=True, width=1000, default_flow_style=True)
+            lines += f"{key}: {flow.strip()}\n"
+        else:
+            lines += yaml.safe_dump({key: value}, allow_unicode=True, width=1000, default_flow_style=False)
+    bounds = _front_bounds(text)
+    if not bounds:
+        return f"---\n{lines}---\n\n{text.lstrip(chr(10))}"
+    _start, end = bounds
+    return text[:end] + lines + text[end:]
+
+
 def strip_generated(data: bytes) -> bytes:
     text = data.decode("utf-8", errors="replace")
-    stripped = GENERATED_RE.sub("\n", text)
+    stripped = strip_keys(GENERATED_RE.sub("\n", text))
     if stripped == text:
         return data
     return (stripped.rstrip("\n") + "\n").encode("utf-8")
+
+
+def carry_keys(old: bytes, new: bytes) -> bytes:
+    """`new` (a page refreshed from its source) with the brain's own front-matter keys
+    from `old` (the page in the brain)."""
+    front, _ = split_front_matter(old.decode("utf-8", errors="replace"))
+    keep = {k: front[k] for k in BRAIN_KEYS if k in front}
+    if not keep:
+        return new
+    return set_front(new.decode("utf-8", errors="replace"), **keep).encode("utf-8")
 
 
 def content_sha(data: bytes) -> str:

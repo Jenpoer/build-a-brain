@@ -38,7 +38,16 @@ def sync(brain: Brain, message: str | None = None, *, on_commit=None) -> list[st
         git(root, "commit", "--quiet", "--no-edit", check=True)
         out.append("merge finished")
 
+    from brain import flat
+    if flat.is_flat(brain):
+        out += flat.secure_private(brain)  # private notes never reach a commit
     git(root, "add", "-A", check=True)
+    leaked = [f for f in git(root, "diff", "--cached", "--name-only").stdout.split("\n")
+              if f.startswith(f"vault/{flat.PRIVATE}/")]
+    if leaked and flat.is_flat(brain):
+        git(root, "reset", "--quiet", "--", f"vault/{flat.PRIVATE}/")
+        raise BrainError(f"vault/{flat.PRIVATE}/ is not ignored by git, so private notes would be shared: "
+                         f"add `vault/{flat.PRIVATE}/` to .gitignore. Nothing was committed.")
     if git(root, "diff", "--cached", "--quiet").returncode != 0:
         who = git(root, "config", "user.name").stdout.strip() or "someone"
         msg = message or f"brain sync: {who}, {dt.datetime.now():%Y-%m-%d %H:%M}"

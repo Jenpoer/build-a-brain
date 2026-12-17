@@ -99,7 +99,13 @@ def prepare(brain: Brain, src: Path) -> Path:
     config = _set(config, "baseUrl", json.dumps(str(brain.config.get("base_url") or "localhost")))
     # Pages written in Obsidian link by name ([[page]]) or by path from the vault root.
     config = re.sub(r'markdownLinkResolution:\s*"[a-z]+"', 'markdownLinkResolution: "shortest"', config)
-    config = config.replace('ignorePatterns: ["private"', 'ignorePatterns: [".trash", "private"')
+    from brain import flat, structure
+    if flat.is_flat(brain):
+        # vault/private/ holds this computer's private notes (git ignores it, so it is never
+        # on GitLab or the published site): shown when the site is built here.
+        config = config.replace('ignorePatterns: ["private"', 'ignorePatterns: [".trash"')
+    else:
+        config = config.replace('ignorePatterns: ["private"', 'ignorePatterns: [".trash", "private"')
     (dest / "quartz.config.ts").write_text(config, encoding="utf-8", newline="\n")
 
     layout = (dest / "quartz.layout.ts").read_text(encoding="utf-8")
@@ -115,7 +121,6 @@ def prepare(brain: Brain, src: Path) -> Path:
         raise BrainError("could not find the search suggestions in quartz.layout.ts")
     (dest / "quartz.layout.ts").write_text(layout, encoding="utf-8", newline="\n")
 
-    from brain import structure
     db = structure.database_dir(brain)
     if db != "datasets":
         # The template's dashboard is written for vault/datasets/; point it at this brain's
@@ -134,11 +139,20 @@ def prepare(brain: Brain, src: Path) -> Path:
     labels = {s["folder"]: s.get("label") or s["folder"] for s in brain.sources()}
     rank = {name: i for i, name in enumerate(_top_folders(brain))}
     nodes = structure.head_nodes(brain)
-    if nodes:
+    data: dict = {}
+    if nodes and flat.is_flat(brain):
+        # A flat brain looks as if it had folders: the explorer, breadcrumbs and home graph
+        # are drawn from each page's nodes (`flat` below), under brain/<head node>/....
+        # the folder holding everything is "Brain" in the explorer, whatever its page says
+        labels = {flat.BRAIN: "Brain", **{f"{flat.BRAIN}/{n['name']}": n["title"] for n in nodes}}
+        rank = {f"{flat.BRAIN}/{n['name']}": i for i, n in enumerate(nodes)}
+        data["flat"] = flat.site_data(brain)
+        data["graph"] = {"links": bool((brain.config.get("graph") or {}).get("links", True))}
+    elif nodes:
         # The home graph groups pages by head node, in brain.yml's order, named by title.
-        labels = {structure.node_dir(n["name"]): n["title"] for n in nodes}
+        labels = {structure.NODES: "Brain", **{structure.node_dir(n["name"]): n["title"] for n in nodes}}
         rank = {structure.node_dir(n["name"]): i for i, n in enumerate(nodes)}
-    (dest / "kb-explorer.json").write_text(json.dumps({"rank": rank, "labels": labels}, indent=1),
+    (dest / "kb-explorer.json").write_text(json.dumps({"rank": rank, "labels": labels, **data}, indent=1),
                                            encoding="utf-8")
     return dest
 
@@ -151,7 +165,9 @@ def tabs_for(brain: Brain) -> list[dict]:
     nodes = structure.head_nodes(brain)
     tabs = [{"label": "Brain", "slug": "index", "match": ["index"]}]
     if nodes:
-        tabs[0]["match"] += [f"{structure.NODES}/", f"{structure.INBOX}/"]
+        from brain import flat
+        tabs[0]["match"] += ([f"{flat.BRAIN}/", f"{flat.PRIVATE}/"] if flat.is_flat(brain)
+                             else [f"{structure.NODES}/", f"{structure.INBOX}/"])
         for d, default in ((structure.contents_dir(brain), "Contents"), (structure.database_dir(brain), "Database")):
             if (brain.vault / d / "index.md").exists():
                 tabs.append({"label": structure.page_title(brain, f"{d}/index.md", default),

@@ -70,9 +70,12 @@ CONFIG_HEADER = """\
 #
 # title        name of the brain (site title)
 # base_url     where the site is published, without https:// (blank: local only)
-# head_nodes   the brain's top-level sections, vault/nodes/<name>/ (`brain build --configure`)
+# layout       flat: every page in vault/brain/, in nodes by its front matter (`nodes:`);
+#   without it, a brain organised by folders (`brain flatten` converts it)
+# head_nodes   the brain's top-level nodes (`brain build --configure`); flat: vault/brain/<name>.md
 #   name, title (tab name; default from the name), description (what belongs there: an
 #   AI assistant following AGENTS.md uses it to place pages)
+# graph        flat: {links: false} draws only reviewed connections and nodes on the home graph
 # paths        folder names: contents (default contents), database (default database);
 #   change one and `brain update` renames the folder, links following
 # task_limit   how many tasks of each kind `brain update` lists (default 30)

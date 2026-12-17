@@ -36,7 +36,7 @@ import yaml
 from brain import moves, upstream
 from brain.project import Brain, BrainError, git
 from brain.links import find_targets, wiki_path
-from brain.pages import read_tree, split_front_matter, title_for, unedited
+from brain.pages import carry_keys, read_tree, split_front_matter, title_for, unedited
 
 TOC_RE = re.compile(r"^[ \t]*\[\[_TOC_\]\][ \t]*\r?\n?", re.MULTILINE)
 FOLDER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*")
@@ -319,12 +319,18 @@ def sha(data: bytes) -> str:
 def add(brain: Brain, url: str, *, sid: str | None = None, folder: str | None = None,
         label: str | None = None, branch: str | None = None, wiki_urls: list[str] | None = None,
         path: str | None = None, docs_first: bool = False, exclude: list[str] | None = None,
-        link: bool = True, dry_run: bool = False, node: str | None = None, mirror: bool = False) -> str:
+        link: bool = True, dry_run: bool = False, node: str | None = None, mirror: bool = False,
+        place: dict | None = None) -> str:
     """Import a source into a new vault folder. With docs_first (applications), a
     repository that has a docs/ folder is imported from there unless `path` is given;
     path "." imports the whole repository. With link, the new folder is linked from its
     parent folder's page, or from the home page for a top-level folder."""
     sid = sid or default_id(url)
+    from brain import flat
+    if flat.is_flat(brain):
+        return _add_flat(brain, url, sid=sid, folder=folder, label=label, branch=branch,
+                         wiki_urls=wiki_urls, path=path, docs_first=docs_first, exclude=exclude,
+                         dry_run=dry_run, node=node, mirror=mirror, place=place)
     if node:
         from brain import structure
         if node not in {n["name"] for n in structure.head_nodes(brain)}:
@@ -392,6 +398,92 @@ def add(brain: Brain, url: str, *, sid: str | None = None, folder: str | None = 
         note += ("; its pages wait in the inbox: ask your AI assistant to update the brain "
                  "(AGENTS.md), or place them with `brain move`")
     return summary + note + (f"; linked from {linked}" if linked else "")
+
+
+def _source_record(brain: Brain, url: str, sid: str, folder: str, label, branch, path, exclude, node,
+                   mirror, wiki_urls) -> tuple[dict, str]:
+    local = Path(url).expanduser()
+    if local.is_file():
+        url_saved, remote = str(local.resolve()), ""
+    elif local.is_dir():
+        url_saved = str(local.resolve())
+        remote = git(local, "remote", "get-url", "origin").stdout.strip() if _is_git(local) else ""
+    else:
+        url_saved, remote = url, url
+    source = {"id": sid, "url": url_saved, "folder": folder, "label": label or folder}
+    if branch:
+        source["branch"] = branch
+    if path:
+        source["path"] = path.strip("/")
+    if exclude:
+        source["exclude"] = list(exclude)
+    if node:
+        source["node"] = node
+    if mirror:
+        source["mirror"] = True
+    urls = wiki_urls or wiki_urls_for(remote) or wiki_urls_for(url)
+    if urls:
+        source["wiki_urls"] = urls
+    return source, remote
+
+
+def _add_flat(brain: Brain, url: str, *, sid, folder, label, branch, wiki_urls, path, docs_first,
+              exclude, dry_run, node, mirror, place=None) -> str:
+    """`brain add` in a flat brain: pages go into vault/brain/, files into vault/raw/,
+    with the nodes the source's `node` gives them (or none: loose pages are fine).
+    `folder` only names the source (its pages' place before they were flattened)."""
+    from brain import flat
+    if node:
+        from brain import structure
+        known = {n["name"] for n in structure.head_nodes(brain)}
+        if node not in known and not (brain.vault / flat.node_path(node)).is_file():
+            raise BrainError(f"no node `{node}`: a head node in brain.yml, or a page vault/brain/{node}.md "
+                             f"with `node: true`")
+    folder = folder or default_folder(url)
+    if not FOLDER_RE.fullmatch(folder):
+        raise BrainError(f"folder `{folder}` must be folder names (letters, digits, . _ -) separated by /")
+    if brain.source(sid):
+        raise BrainError(f"a source with id `{sid}` is already in the brain; "
+                         f"use `brain update {sid}` to bring in its changes")
+    source, _remote = _source_record(brain, url, sid, folder, label, branch, path, exclude, node, mirror, wiki_urls)
+    if place:
+        source["place"] = dict(place)
+    snapshot = fetch(brain, source)
+    if docs_first and not path and any(k.startswith("docs/") and k.endswith(".md") for k in snapshot.files):
+        source["path"] = "docs"
+        snapshot = Snapshot(snapshot.commit, _subfolder(snapshot.files, source))
+    plan = plan_import(snapshot, source)
+    names = flat.Names(moves._files(brain))
+    dest, nodes_for = {}, {}
+    for planned in sorted(plan.files, key=lambda p: (not p.endswith(".md"), p)):
+        d, _why, nodes = flat.place_new(brain, source, planned, plan.origin[planned], {}, names,
+                                         plan.files[planned])
+        dest[planned], nodes_for[planned] = d, nodes
+    pages = sum(p.endswith(".md") for p in plan.files)
+    summary = (f"{sid}: {pages} pages and {len(plan.files) - pages} files from {url} "
+               f"@ {short(snapshot.commit)} into vault/{flat.BRAIN}/ and vault/{flat.FILES}/")
+    if dry_run:
+        return summary + " (dry run, nothing written)"
+    records = {}
+    for planned, data in plan.files.items():
+        out = flat.with_nodes(_remapped(data, planned, dest), nodes_for[planned])
+        _write(brain.vault / dest[planned], out)
+        record = {"from": plan.origin[planned], "sha": sha(out)}
+        if out != data:
+            record["src"] = sha(data)
+        records[dest[planned]] = record
+    brain.config.setdefault("sources", []).append(source)
+    brain.lock.setdefault("sources", {})[sid] = {
+        "commit": snapshot.commit, "imported": dt.date.today().isoformat(), "files": records}
+    flat.remember_placed(brain, {dest[p]: nodes_for[p] for p in plan.files if p.endswith(".md")})
+    brain.save_config()
+    brain.save_lock()
+    loose = sum(1 for p in plan.files if p.endswith(".md") and not nodes_for[p])
+    note = f"; {len(plan.broken)} links in the source point nowhere" if plan.broken else ""
+    if loose:
+        note += (f"; {loose} pages are in no node yet: `brain update` suggests nodes, or ask your AI "
+                 "assistant to update the brain")
+    return summary + note
 
 
 HOME_ROW_RE = re.compile(r"^\| \[(?:Datasets|Database)\]\([\w.-]+/index\.md\) \|.*$", re.MULTILINE)
@@ -519,11 +611,21 @@ def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = Fa
             rename_moves[rel] = planned_new
 
     # Where every planned file is (or will be) in the brain; links are pointed there.
+    from brain import flat
+    flat_brain = flat.is_flat(brain)
+    names = flat.Names(moves._files(brain)) if flat_brain else None
+    new_nodes: dict[str, list[str]] = {}
     current: dict[str, str] = {}
     new_files: list[tuple[str, str]] = []  # (planned, destination)
-    for planned, origin in plan.origin.items():
+    for planned, origin in sorted(plan.origin.items(), key=lambda po: (not po[0].endswith(".md"), po[0])):
         if origin in where:
             current[planned] = where[origin]
+        elif flat_brain:
+            dest, why, nodes = flat.place_new(brain, source, planned, origin, files, names, plan.files[planned])
+            current[planned], new_nodes[planned] = dest, nodes
+            new_files.append((planned, dest))
+            if why not in ("file", "loose"):
+                report.placed.append(f"{dest} ({why}: {', '.join(nodes)})")
         else:
             dest, why = moves.placement(brain, source, planned, origin, plan.origin, files)
             current[planned] = dest
@@ -539,7 +641,8 @@ def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = Fa
         if (brain.vault / dest).exists():
             report.skipped_exists.append(dest)
         else:
-            writes[dest] = (_remapped(plan.files[planned], planned, remap), planned)
+            data = _remapped(plan.files[planned], planned, remap)
+            writes[dest] = (flat.with_nodes(data, new_nodes.get(planned, [])), planned)
             report.added.append(dest)
     for planned, data in plan.files.items():
         origin = plan.origin[planned]
@@ -557,7 +660,10 @@ def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = Fa
         elif not unedited(path.read_bytes(), record["sha"]) and not mirror:
             report.kept_edited.append(rel)
         else:
-            writes[rel] = (_remapped(data, planned, remap), planned)
+            new = _remapped(data, planned, remap)
+            if rel.endswith(".md"):
+                new = carry_keys(path.read_bytes(), new)  # the page's nodes stay
+            writes[rel] = (new, planned)
             report.refreshed.append(rel)
     report.gone_upstream = sorted(rel for rel, rec in files.items()
                                   if rec.get("from") not in planned_origins
@@ -566,6 +672,9 @@ def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = Fa
         report.removed = [rel for rel in report.gone_upstream if (brain.vault / rel).exists()]
     if dry_run:
         return report
+    if flat_brain:
+        flat.remember_placed(brain, {current[p]: n for p, n in new_nodes.items()
+                                     if current[p] in writes and p.endswith(".md")})
     for rel, (data, planned) in writes.items():
         _write(brain.vault / rel, data)
         record = {"from": plan.origin[planned], "sha": sha(data)}
@@ -575,7 +684,7 @@ def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = Fa
     gone = set(report.gone_upstream)
     for rel, rec in list(files.items()):
         if rel in gone:
-            if mirror:
+            if mirror and rel in report.removed:
                 (brain.vault / rel).unlink(missing_ok=True)
                 files.pop(rel)
             else:

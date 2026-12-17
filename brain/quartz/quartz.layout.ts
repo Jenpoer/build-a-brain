@@ -86,6 +86,7 @@ export const defaultContentPageLayout: PageLayout = {
         labels: explorerData.labels,
         rank: explorerData.rank,
         suggestions: [],
+        graph: explorerData.graph ?? { links: true },
       }),
       condition: isHome,
     }),

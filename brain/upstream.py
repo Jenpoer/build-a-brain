@@ -135,12 +135,16 @@ def describe_gone(brain: Brain) -> list[str]:
 # ------------------------------------------------------------------ brain prune
 
 
-def prune(brain: Brain, sid: str | None = None, *, dry_run: bool = False) -> list[str]:
+def prune(brain: Brain, sid: str | None = None, *, dry_run: bool = False,
+          only: set[str] | None = None) -> list[str]:
+    """Remove pages deleted in their source (all, one source's, or `only` these paths)."""
     if sid and not brain.source(sid):
         raise BrainError(f"no source `{sid}` in brain.yml (see `brain status`)")
     links, conn = inbound(brain), connected(brain)
     removed, kept = [], []
     for s, rel, rec in gone_pages(brain, sid):
+        if only is not None and rel not in only:
+            continue
         reasons = []
         if not unedited((brain.vault / rel).read_bytes(), rec.get("sha", "")):
             reasons.append("edited in the brain")

@@ -7,6 +7,7 @@ import yaml
 
 from brain import build, project, settings, sources
 from brain.cli import main
+from brain.pages import split_front_matter
 from brain.project import BrainError
 from conftest import URL, WIKI, git
 from test_brain import make_wiki
@@ -262,16 +263,23 @@ def test_build_a_head_node_brain_from_a_recipe(tmp_path, wiki, app_repo):
     build.build(recipe, tmp_path, push=False)
     root, v = tmp_path / "b", tmp_path / "b" / "vault"
     b = project.load(root)
+
+    def front(p):
+        return split_front_matter((v / p).read_text(encoding="utf-8"))[0]
+    assert b.config["layout"] == "flat"
     assert [n["name"] for n in b.config["head_nodes"]] == ["workflows", "software"]
-    assert (v / "nodes" / "workflows" / "guides" / "Getting-started.md").is_file()   # place rule
-    assert (v / "inbox" / "proj" / "Software.md").is_file()                          # no rule: inbox
-    assert (v / "nodes" / "software" / "my-tool" / "usage.md").is_file()             # node
+    assert front("brain/workflows.md")["node"] is True
+    assert front("brain/Getting-started.md")["nodes"] == ["guides"]                  # place rule
+    assert front("brain/guides.md") == {"title": "guides", "node": True, "part_of": ["workflows"]}
+    assert "nodes" not in front("brain/proj - Software.md")                            # no rule: loose
+    assert front("brain/usage.md")["nodes"] == ["software"]                          # node
+    assert not (v / "nodes").exists() and not (v / "inbox").exists()
     tool = next(s for s in b.sources() if s["url"] == str(app_repo))
     assert tool["node"] == "software" and tool["mirror"] is True
     assert b.source("proj-wiki")["place"] == {"Guides/": "nodes/workflows/guides"}
     assert (v / "contents" / "index.md").is_file() and (v / "database" / "index.md").is_file()
-    assert (root / "AGENTS.md").is_file()
-    assert "Pages to place" in (root / "knowledge" / "tasks.md").read_text()
+    assert "vault/brain/" in (root / "AGENTS.md").read_text()
+    assert "Pages to place" not in (root / "knowledge" / "tasks.md").read_text()
     assert project.git(root, "status", "--porcelain").stdout.strip() == ""   # all committed
 
 

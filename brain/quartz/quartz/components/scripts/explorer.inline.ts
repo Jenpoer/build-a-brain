@@ -20,6 +20,65 @@ type FolderState = {
 }
 
 let currentExplorerState: Array<FolderState>
+
+// A flat brain (every page in brain/) is shown as if it had folders: each node is a
+// folder under the nodes it sits under, holding the pages in it. A page in two nodes is
+// shown in both. The tree's paths are made up; `real` maps them back to the page.
+let real = new Map<string, string>()
+let currentVirtual = new Set<string>()
+const realSlug = (slug: string) => (real.get(slug) ?? slug) as FullSlug
+
+function flatEntries(
+  entries: [FullSlug, ContentDetails][],
+  currentSlug: FullSlug,
+): [FullSlug, ContentDetails][] {
+  real = new Map()
+  currentVirtual = new Set()
+  if (!entries.some(([, d]) => d.brain)) return entries
+  const byNode = new Map<string, [FullSlug, ContentDetails]>()
+  for (const e of entries) if (e[1].brain?.node) byNode.set(e[1].brain.node, e)
+  const seg = (slug: string) => slug.split("/").pop()!
+  const memo = new Map<string, string[]>()
+  function folders(name: string, seen: Set<string>): string[] {
+    if (memo.has(name)) return memo.get(name)!
+    const e = byNode.get(name)
+    if (!e || seen.has(name)) return []
+    seen.add(name)
+    const info = e[1].brain!
+    let out: string[]
+    if (info.head || info.partOf.length === 0) {
+      out = ["brain/" + seg(e[0])]
+    } else {
+      out = info.partOf.flatMap((p) => folders(p, seen)).map((f) => f + "/" + seg(e[0]))
+      if (!out.length) out = ["brain/" + seg(e[0])]
+    }
+    memo.set(name, out)
+    return out
+  }
+  const out: [FullSlug, ContentDetails][] = []
+  const add = (virtual: string, e: [FullSlug, ContentDetails]) => {
+    real.set(virtual, e[0])
+    if (e[0] === currentSlug) currentVirtual.add(virtual)
+    out.push([virtual as FullSlug, { ...e[1], slug: virtual as FullSlug, filePath: (virtual + ".md") as any }])
+  }
+  for (const e of entries) {
+    const [slug, d] = e
+    const info = d.brain
+    if (!info || !slug.startsWith("brain/") || slug === "brain/index") {
+      out.push(e)
+      continue
+    }
+    if (info.node) {
+      for (const f of folders(info.node, new Set())) add(f + "/index", e)
+      continue
+    }
+    const homes = [...new Set([...info.nodes, ...info.suggested])].flatMap((n) => folders(n, new Set()))
+    if (!homes.length) add("brain/" + seg(slug), e)
+    for (const f of homes) add(f + "/" + seg(slug), e)
+  }
+  return out
+}
+
 function toggleExplorer(this: HTMLElement) {
   const nearestExplorer = this.closest(".explorer") as HTMLElement
   if (!nearestExplorer) return
@@ -84,11 +143,11 @@ function createFileNode(currentSlug: FullSlug, node: FileTrieNode): HTMLLIElemen
   const clone = template.content.cloneNode(true) as DocumentFragment
   const li = clone.querySelector("li") as HTMLLIElement
   const a = li.querySelector("a") as HTMLAnchorElement
-  a.href = resolveRelative(currentSlug, node.slug)
-  a.dataset.for = node.slug
+  a.href = resolveRelative(currentSlug, realSlug(node.slug))
+  a.dataset.for = realSlug(node.slug)
   a.textContent = node.displayName
 
-  if (currentSlug === node.slug) {
+  if (currentSlug === realSlug(node.slug)) {
     a.classList.add("active")
   }
 
@@ -111,7 +170,7 @@ function createFolderNode(
   const folderPath = node.slug
   folderContainer.dataset.folderpath = folderPath
 
-  if (currentSlug === folderPath) {
+  if (currentSlug === realSlug(folderPath)) {
     folderContainer.classList.add("active")
   }
 
@@ -119,8 +178,8 @@ function createFolderNode(
     // Replace button with link for link behavior
     const button = titleContainer.querySelector(".folder-button") as HTMLElement
     const a = document.createElement("a")
-    a.href = resolveRelative(currentSlug, folderPath)
-    a.dataset.for = folderPath
+    a.href = resolveRelative(currentSlug, realSlug(folderPath))
+    a.dataset.for = realSlug(folderPath)
     a.className = "folder-title"
     a.textContent = node.displayName
     button.replaceWith(a)
@@ -138,7 +197,8 @@ function createFolderNode(
   // want to open it anyways
   const simpleFolderPath = simplifySlug(folderPath)
   const folderIsPrefixOfCurrentSlug =
-    simpleFolderPath === currentSlug.slice(0, simpleFolderPath.length)
+    simpleFolderPath === currentSlug.slice(0, simpleFolderPath.length) ||
+    [...currentVirtual].some((v) => v.startsWith(simpleFolderPath.replace(/\/$/, "") + "/"))
 
   if (!isCollapsed || folderIsPrefixOfCurrentSlug) {
     folderOuter.classList.add("open")
@@ -177,7 +237,7 @@ async function setupExplorer(currentSlug: FullSlug) {
     )
 
     const data = await fetchData
-    const entries = [...Object.entries(data)] as [FullSlug, ContentDetails][]
+    const entries = flatEntries([...Object.entries(data)] as [FullSlug, ContentDetails][], currentSlug)
     const trie = FileTrieNode.fromEntries(entries)
 
     // Apply functions in order

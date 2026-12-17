@@ -140,7 +140,7 @@ def test_home_graph_groups_by_head_node(brain_dir, wiki):
     b = configured(brain_dir, wiki)
     dest = site.prepare(b, site.template())
     cfg = json.loads((dest / "kb-explorer.json").read_text())
-    assert cfg["labels"] == {"nodes/materials": "Materials", "nodes/software": "Software",
+    assert cfg["labels"] == {"nodes": "Brain", "nodes/materials": "Materials", "nodes/software": "Software",
                              "nodes/workflows": "Workflows"}
     assert cfg["rank"]["nodes/software"] == 1
 

@@ -1,11 +1,13 @@
 """brain: build and share a team's knowledge brain from wikis, repositories and databases.
 
   brain build <recipe|name> ...  make a new brain in a new GitLab repository, in one step
-  brain build --configure        add head nodes to an existing brain (nodes/, contents/, AGENTS.md)
+  brain build --configure        add head nodes to an existing brain (their pages, contents/, AGENTS.md)
   brain init <folder>            create a new, empty brain (here only)
   brain add <url|folder>         import a wiki or repository into a new vault folder
   brain update [<id>...]         bring in changes from sources and connected databases
-  brain move <path> <dest>       move a page or folder; its links, source and updates follow
+  brain move <page>... --to <node>  put pages in a node (folder brain: move a page or folder)
+  brain flatten                  turn a brain organised by folders into a flat one (nodes, not folders)
+  brain share <note>             make a private note (vault/private/) a normal page
   brain prune [<id>]             remove pages deleted in their source (unedited, unlinked)
   brain connect aiida ...        connect an AiiDA profile (results on the Datasets page)
   brain push-results             refresh and push your AiiDA results, without a clone
@@ -59,11 +61,15 @@ def _update(args) -> int:
         print("Nothing to update: no sources (`brain add`) or connections (`brain connect`).")
         return 0
     failed = 0
+    newly_gone: list[str] = []
     for sid in ids:
         try:
             if brain.source(sid):
+                before = {rel for _s, rel, _r in upstream.gone_pages(project.load(args.root), sid)}
                 report = sources.update(brain, sid, new_only=args.new_only, dry_run=args.dry_run)
                 print("\n".join(report.lines()) + (" (dry run)" if args.dry_run else ""))
+                newly_gone += [rel for rel in report.gone_upstream
+                               if rel not in before and rel not in report.removed]
             elif brain.connection(sid):
                 if args.dry_run:
                     print(f"{sid}: would refresh from AiiDA (dry run)")
@@ -74,22 +80,103 @@ def _update(args) -> int:
         except BrainError as exc:
             failed += 1
             print(f"ERROR   {exc}")
+    if newly_gone and not args.dry_run:
+        _ask_prune(args, newly_gone)
     if not args.new_only:
         for line in structure.refresh(project.load(args.root), dry_run=args.dry_run):
             print(line)
+    from brain import flat
+    b = project.load(args.root)
+    if structure.head_nodes(b) and not flat.is_flat(b):
+        print("\nThis brain is organised by folders (vault/nodes/...). Brains are now flat: every page "
+              "in vault/brain/, in nodes by its front matter. Convert it once with `brain flatten --dry-run`, "
+              "then `brain flatten` (`brain undo` reverts it).")
     return 1 if failed else 0
 
 
-def cmd_move(args) -> int:
+def _ask_prune(args, newly_gone: list[str]) -> None:
+    """Pages a source deleted in this update are kept unless the person says otherwise:
+    asked here when someone is at the terminal (No by default), else listed for later."""
     brain = project.load(args.root)
+    plan = upstream.prune(brain, dry_run=True, only=set(newly_gone))
+    removable = [line.strip() for line in plan[1:] if line.startswith("  ") and not line.strip().startswith("kept")]
+    print(f"\n{len(newly_gone)} pages were deleted in their source. They are still in the brain, "
+          "listed under \"Deleted in the source\" in knowledge/tasks.md.")
+    if not removable:
+        print("None can be pruned (each was edited, is linked, or has connections): decide case by case.")
+        return
+    print("These were not edited here, are not linked and have no connections:")
+    for rel in removable:
+        print(f"  {rel}")
+    if not sys.stdin.isatty():
+        print("Run `brain prune` to remove them, or leave them: they stay the brain's own pages.")
+        return
+    try:
+        answer = input(f"Remove these {len(removable)} pages now? [y/N] ").strip().lower()
+    except EOFError:
+        answer = ""
+    if answer in ("y", "yes"):
+        print("\n".join(upstream.prune(project.load(args.root), only=set(removable))))
+    else:
+        print("Kept. `brain prune` removes them later; `brain undo` brings back a pruned page.")
+
+
+def cmd_move(args) -> int:
+    from brain import flat
+    brain = project.load(args.root)
+    if flat.is_flat(brain):
+        def run(b, dry_run=False):
+            if args.to and args.add_node:
+                raise BrainError("use --to (replace the page's nodes) or --add-node (add to them), not both")
+            return flat.move(b, args.paths, args.add_node or args.to or [], also=bool(args.add_node),
+                             none=args.none, dry_run=dry_run)
+    else:
+        if len(args.paths) != 2 or args.to or args.add_node or args.none:
+            raise BrainError("in a brain organised by folders: `brain move <path> <folder or new path>`")
+
+        def run(b, dry_run=False):
+            return moves.move(b, args.paths[0], args.paths[1], dry_run=dry_run)
     if args.dry_run:
-        print("\n".join(moves.move(brain, args.path, args.dest, dry_run=True)))
+        print("\n".join(run(brain, dry_run=True)))
         return 0
 
     def perform(record):
-        print("\n".join(moves.move(project.load(args.root), args.path, args.dest)))
+        print("\n".join(run(project.load(args.root))))
+        if flat.is_flat(brain):  # node page lists follow
+            print("\n".join(structure.refresh(project.load(args.root))))
         return 0
     return history.run(brain, "move", perform)
+
+
+def cmd_flatten(args) -> int:
+    from brain import flat
+    brain = project.load(args.root)
+    if args.dry_run:
+        print("\n".join(flat.flatten(brain, dry_run=True)))
+        return 0
+
+    def perform(record):
+        print("\n".join(flat.flatten(project.load(args.root))))
+        print("\n".join(structure.refresh(project.load(args.root))))
+        print("Check it with `brain site --serve`; `brain undo` puts everything back. "
+              "Then `brain sync` to share it.")
+        return 0
+    return history.run(brain, "flatten", perform)
+
+
+def cmd_share(args) -> int:
+    from brain import flat
+    brain = project.load(args.root)
+    if not flat.is_flat(brain):
+        raise BrainError("private notes need a flat brain (`brain flatten`)")
+    if args.dry_run:
+        print("\n".join(flat.share(brain, args.note, dry_run=True)))
+        return 0
+
+    def perform(record):
+        print("\n".join(flat.share(project.load(args.root), args.note)))
+        return 0
+    return history.run(brain, "share", perform)
 
 
 def cmd_prune(args) -> int:
@@ -100,6 +187,8 @@ def cmd_prune(args) -> int:
 
     def perform(record):
         print("\n".join(upstream.prune(project.load(args.root), args.id)))
+        # node page lists, related pages and node memberships follow the removed pages
+        print("\n".join(structure.refresh(project.load(args.root))))
         return 0
     return history.run(brain, "prune", perform)
 
@@ -289,7 +378,7 @@ def build_parser() -> argparse.ArgumentParser:
                    "Database page and AiiDA results (default database; older brains: datasets)")
     p.add_argument("--configure", action="store_true",
                    help="for an existing brain (here, or the folder given): add head nodes and "
-                        "create nodes/, the contents page, sources/ and AGENTS.md")
+                        "create what they need: their pages, the contents page, sources/ and AGENTS.md")
     p.set_defaults(func=cmd_build)
 
     p = sub.add_parser("init", help="create a new, empty brain (here only)")
@@ -312,8 +401,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--wiki-url", action="append", help="web address prefix of the wiki's pages, "
                    "if it cannot be worked out from the git URL (repeatable)")
     p.add_argument("--dry-run", action="store_true", help="show what would be imported")
-    p.add_argument("--node", help="the head node its pages go in (vault/nodes/<node>/<folder>/); "
-                   "kept in brain.yml, so new pages follow")
+    p.add_argument("--node", help="the node its pages belong to (flat brain: `nodes: [<node>]`; "
+                   "folder brain: vault/nodes/<node>/<folder>/); kept in brain.yml, so new pages follow")
     p.add_argument("--mirror", action="store_true", help="always follow the source: its pages are "
                    "overwritten even if edited here, and pages deleted there are removed here")
     p.set_defaults(func=cmd_add)
@@ -324,12 +413,28 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true", help="show what would change")
     p.set_defaults(func=cmd_update)
 
-    p = sub.add_parser("move", help="move or rename a page, file or folder; links, its source "
-                       "and its updates follow it")
-    p.add_argument("path", help="what to move, as a path in vault/ (e.g. team-wiki/Guides)")
-    p.add_argument("dest", help="an existing folder to move it into, or its new path")
-    p.add_argument("--dry-run", action="store_true", help="show what would move")
+    p = sub.add_parser("move", help="flat brain: put pages in a node (`brain move <page>... --to <node>`); "
+                       "folder brain: move a page, file or folder, links and updates following")
+    p.add_argument("paths", nargs="+", help="flat: the pages, by name or pattern (Calculating-MAE "
+                   "\"Convergence-*\"); folder brain: the path to move, then the folder or new path")
+    p.add_argument("--to", action="append", metavar="NODE", help="flat: the node to put them in "
+                   "(repeat for several); for a node's page, the node(s) it sits under")
+    p.add_argument("--add-node", action="append", metavar="NODE", help="flat: add this node, keeping the "
+                   "ones they are in (repeat for several)")
+    p.add_argument("--none", action="store_true", help="flat: take them out of every node")
+    p.add_argument("--dry-run", action="store_true", help="show what would change")
     p.set_defaults(func=cmd_move)
+
+    p = sub.add_parser("flatten", help="turn a brain organised by folders (vault/nodes/...) into a flat "
+                       "one: every page in vault/brain/, folders become nodes, links follow")
+    p.add_argument("--dry-run", action="store_true", help="show what would change")
+    p.set_defaults(func=cmd_flatten)
+
+    p = sub.add_parser("share", help="make a private note (vault/private/) a normal page in vault/brain/; "
+                       "`brain sync` then publishes it")
+    p.add_argument("note", help="the note's name or path, e.g. my-idea or private/my-idea.md")
+    p.add_argument("--dry-run", action="store_true", help="show what would change")
+    p.set_defaults(func=cmd_share)
 
     p = sub.add_parser("prune", help="remove pages deleted in their source that were not edited, "
                        "are not linked and have no typed connections")
