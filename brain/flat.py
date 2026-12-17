@@ -866,9 +866,11 @@ def refresh(brain: Brain, *, dry_run: bool = False) -> list[str]:
 
     limit = int(brain.config.get("task_limit") or structure.TASK_LIMIT)
     harvest, unused_files = _raw_tasks(brain)
+    again = [] if dry_run else harvest_changes(brain, texts)
     tasks = {
         "possible nodes": _possible_nodes(content, fronts, titles, index, nodes, shared, texts)[:limit],
         "to harvest": harvest[:limit],
+        "harvest again": again[:limit],
         "unknown nodes": [f"- `{n}`, used by {', '.join(f'`{p}`' for p in sorted(ps)[:5])}"
                           for n, ps in sorted(unknown.items())],
         "deleted upstream": upstream.describe_gone(brain)[:limit],
@@ -989,6 +991,31 @@ def _possible_nodes(content, fronts, titles, index, nodes, shared, texts) -> lis
     return out
 
 
+def harvest_changes(brain: Brain, texts: dict[str, str]) -> list[str]:
+    """Harvested files that changed since their note was written. brain.lock keeps, per file
+    named in a note's `harvested_from`, a fingerprint of the file and of the note's text: a
+    file that changed while its note did not is listed; once the note changes too, the new
+    pair is recorded and it is no longer listed."""
+    import hashlib
+    table = brain.lock.get("harvested") if isinstance(brain.lock.get("harvested"), dict) else {}
+    out, seen = [], set()
+    for page, text in sorted(texts.items()):
+        front, _ = split_front_matter(text)
+        rel = str(front.get("harvested_from") or front.get("source_file") or "").strip().lstrip("/")
+        path = brain.vault / rel
+        if not rel or not path.is_file():
+            continue
+        seen.add(rel)
+        now = {"file": hashlib.sha256(path.read_bytes()).hexdigest()[:16], "note": _fingerprint(text)}
+        before = table.get(rel)
+        if before and before["file"] != now["file"] and before["note"] == now["note"]:
+            out.append(f"- `{rel}` changed: update {_link(_title(page, text), page)}")
+            continue
+        table[rel] = now
+    brain.lock["harvested"] = {k: v for k, v in table.items() if k in seen}
+    return out
+
+
 def _raw_tasks(brain: Brain) -> tuple[list[str], list[str]]:
     """Files in vault/raw/ that no page uses (no link, no `harvested_from`): documents (PDF,
     spreadsheets, slides) to harvest, and other files (images, scripts) no page uses.
@@ -1032,6 +1059,8 @@ def _tasks_page(tasks: dict[str, list[str]]) -> str:
                            "and that no node holds yet. If a group is one topic, make it a node: a page "
                            "with `node: true` and `part_of: [<node>]`, and add its name to the pages' "
                            "`nodes`. Leave a group that is not one topic."),
+        "harvest again": ("Files to harvest again", "Files that changed since their note was written. Update "
+                          "each note (summary, key values) from the new file; `brain update` then stops listing it."),
         "to harvest": ("Files to harvest", f"Documents in vault/{FILES}/ that no page uses yet. For each, "
                        "write a note page with `harvested_from: <path>` and `nodes` in its front matter, a "
                        "link to the file, a summary and key values with page references."),
@@ -1163,6 +1192,8 @@ When asked to update the brain:
    - **Possible nodes**: groups of connected pages no node holds. If a group is one topic,
      make it a node: a page in `vault/brain/` with `node: true`, `part_of: [<the node(s) it
      sits under>]` and a short description, and add its name to its pages' `nodes`.
+   - **Files to harvest again**: the file changed since its note was written: update the
+     note's summary and key values from the new file.
    - **Files to harvest**: for each document in `vault/raw/`, write a note page. Front
      matter: `title`, `harvested_from: raw/<file>`, `nodes`. For a document in
      `vault/private/`, write the note in `vault/private/` too, with `private: true` and
