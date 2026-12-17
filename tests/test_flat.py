@@ -134,6 +134,17 @@ def test_raw_holds_attachments_and_files_to_harvest(brain_dir, wiki):
     unused = tasks.split("## Files no page uses")[1]
     assert "`raw/review.pdf`" in harvest and "old.pdf" not in harvest and "stray" not in harvest
     assert "`raw/stray.png`" in unused and "plot.png" not in unused
+    # a document dropped into vault/private/: harvested into a private note
+    (v / "private").mkdir(exist_ok=True)
+    (v / "private" / "draft-results.xlsx").write_bytes(b"xlsx")
+    structure.refresh(project.load(brain_dir))
+    tasks = (brain_dir / "knowledge" / "tasks.md").read_text()
+    assert "`private/draft-results.xlsx` **(private" in tasks.split("## Files to harvest")[1].split("##")[0]
+    assert "draft-results" not in project.git(brain_dir, "status", "--porcelain", "-uall").stdout
+    (v / "private" / "Draft-results.md").write_text(
+        "---\ntitle: Draft results\nprivate: true\nharvested_from: private/draft-results.xlsx\n---\n\nSummary.\n")
+    structure.refresh(project.load(brain_dir))
+    assert "draft-results.xlsx" not in (brain_dir / "knowledge" / "tasks.md").read_text()
 
 
 def test_flatten_dry_run_changes_nothing(brain_dir, wiki):

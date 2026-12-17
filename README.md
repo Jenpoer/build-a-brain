@@ -405,6 +405,11 @@ shows with its links and nodes, drawn with a dashed ring; nobody else sees it, a
 pages never list it. When it is ready, `brain share <note name>` makes it a normal page,
 and the next `brain sync` publishes it. Private notes live on that computer only.
 
+Documents can be private too: drop a PDF, spreadsheet or slides into `vault/private/` and
+`brain update` lists it under "Files to harvest", marked private. Its note page is written
+in `vault/private/` with `private: true` (and `harvested_from: private/<file>`), so the
+document and its summary both stay on your computer.
+
 ## Turning an existing brain into a flat brain
 
 For a brain made before flat brains: by folders (`vault/nodes/<name>/`), or before head
