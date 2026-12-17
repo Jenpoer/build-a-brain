@@ -199,7 +199,8 @@ function buildFlatGraph(index: Record<string, ContentDetails>, cfg: BrainCfg) {
     n.x = c.ax * 0.6 + Math.cos(ang) * rad
     n.y = c.ay * 0.6 + Math.sin(ang) * rad
   }
-  const order = [...ring, ...(loose ? [loose] : [])]
+  // pages in no node are drawn (grey, in the middle) but get no legend button
+  const order = [...ring]
   return { nodes, byId, links, clusters, order }
 }
 

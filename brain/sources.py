@@ -135,6 +135,24 @@ class Plan:
     broken: list[str] = field(default_factory=list)
 
 
+def web_url(source: dict, origin: str) -> str | None:
+    """The address of a source's page on its website: a wiki page, or a file in a GitHub or
+    GitLab repository (on the source's branch). None for a local folder."""
+    urls = [str(u) for u in source.get("wiki_urls") or []]
+    if urls:
+        return urls[0].rstrip("/") + "/" + re.sub(r"\.md$", "", origin, flags=re.I)
+    url = str(source.get("url") or "")
+    m = re.match(r"^(?:https?://|git@)([^/:]+)[/:](.+?)(?:\.git)?/?$", url)
+    if not m or Path(url).expanduser().exists():
+        return None
+    host, repo = m.group(1), m.group(2)
+    branch = source.get("branch") or "HEAD"
+    sub = str(source.get("path") or "").strip("/")
+    path = f"{sub}/{origin}" if sub and sub != "." else origin
+    blob = "blob" if "github" in host else "-/blob"
+    return f"https://{host}/{repo}/{blob}/{branch}/{path}"
+
+
 def plan_import(snapshot: Snapshot, source: dict) -> Plan:
     folder = source["folder"]
     label = source.get("label") or folder
@@ -144,10 +162,13 @@ def plan_import(snapshot: Snapshot, source: dict) -> Plan:
     pages: dict[str, str] = {}   # lower-case key -> key (without .md)
     assets: dict[str, str] = {}  # lower-case path -> path
     excluded = excluder(source.get("exclude"))
+    left_out: dict[str, str] = {}  # pages not imported: links to them go to the source's website
     for rel in snapshot.files:
         if any(part.startswith(".") for part in rel.split("/")):
             continue
         if excluded(rel):
+            if rel.lower().endswith(".md") and web_url(source, rel):
+                left_out[rel[:-3].lower()] = web_url(source, rel)
             continue
         if rel.lower().endswith(".md"):
             pages[rel[:-3].lower()] = rel[:-3]
@@ -174,7 +195,7 @@ def plan_import(snapshot: Snapshot, source: dict) -> Plan:
         text = snapshot.files[f"{key}.md"].decode("utf-8-sig", errors="replace").replace("\r\n", "\n")
         existing, body = split_front_matter(text)
         body = TOC_RE.sub("", body)
-        body = _rewrite_links(key, body, urls, pages, assets, page_path, folder, plan)
+        body = _rewrite_links(key, body, urls, pages, assets, page_path, folder, plan, left_out)
         body = _inline_linked_svgs(body, snapshot, urls, pages, assets, page_path, folder, plan)
         title = label if key.lower() == home else title_for(key, label)
         front = {**existing, "title": existing.get("title") or title,
@@ -274,7 +295,7 @@ def _folder_page(source, label, keys, assets, page_path) -> bytes:
     return (f"---\n{head}---\n\n" + "\n".join(lines) + "\n").encode("utf-8")
 
 
-def _rewrite_links(key, body, urls, pages, assets, page_path, folder, plan) -> str:
+def _rewrite_links(key, body, urls, pages, assets, page_path, folder, plan, left_out=None) -> str:
     page_dir = key.rsplit("/", 1)[0] if "/" in key else ""
     replacements = []
     for t in find_targets(body):
@@ -291,6 +312,10 @@ def _rewrite_links(key, body, urls, pages, assets, page_path, folder, plan) -> s
                 new = f"{folder}/{assets[cand.lower()]}"
                 break
         if new is None:
+            web = next((left_out[c.lower()] for c in candidates if c.lower() in (left_out or {})), None)
+            if web:  # a page left out of the brain (`exclude`): its page on the source's website
+                replacements.append((t, web + anchor))
+                continue
             plan.broken.append(f"{key}: {t.dest}")
             continue
         new += anchor
@@ -533,9 +558,13 @@ class UpdateReport:
     found_moved: list[str] = field(default_factory=list)  # pages moved by hand, found again
     renamed: list[str] = field(default_factory=list)      # renamed in the source, followed
     removed: list[str] = field(default_factory=list)      # mirror: deleted in the source, removed
+    excluded: list[str] = field(default_factory=list)     # now under `exclude`: removed from the brain
+    kept_excluded: list[str] = field(default_factory=list)  # now under `exclude`, but edited here: kept
+    kept_node: list[str] = field(default_factory=list)    # a node's page: never overwritten by its source
 
     def lines(self) -> list[str]:
-        if self.old == self.new and not (self.added or self.refreshed or self.found_moved or self.renamed):
+        if self.old == self.new and not (self.added or self.refreshed or self.found_moved or self.renamed
+                                         or self.excluded or self.kept_excluded):
             return [f"{self.sid}: up to date ({short(self.new)})"]
         out = [f"{self.sid}: {short(self.old)} -> {short(self.new)}"]
         for title, items in (("added", self.added), ("refreshed", self.refreshed),
@@ -544,6 +573,11 @@ class UpdateReport:
                              ("moved in the brain by hand, found by their front matter", self.found_moved),
                              ("renamed in the source: the brain's copy follows", self.renamed),
                              ("deleted in the source and removed (mirror)", self.removed),
+                             ("now under `exclude`: removed (links to them go to the source's website)",
+                              self.excluded),
+                             ("now under `exclude` but edited in the brain: kept", self.kept_excluded),
+                             ("changed in the source but a node's page here: kept as the brain's own",
+                              self.kept_node),
                              ("changed in the source but edited in the brain (brain's copy kept)",
                               self.kept_edited),
                              ("changed in the source but deleted in the brain (not restored)",
@@ -579,7 +613,8 @@ def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = Fa
     report.found_moved = moves.adopt_moved(brain, sid, files)
     snapshot = fetch(brain, source)
     report.new = snapshot.commit
-    if snapshot.commit == state.get("commit"):
+    exclude_now = sorted(str(e) for e in source.get("exclude") or [])
+    if snapshot.commit == state.get("commit") and state.get("exclude") == exclude_now:
         if report.found_moved and not dry_run:
             brain.save_lock()
         return report
@@ -657,6 +692,8 @@ def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = Fa
         path = brain.vault / rel
         if not path.exists():
             report.skipped_removed.append(rel)
+        elif rel.endswith(".md") and split_front_matter(path.read_text(encoding="utf-8", errors="replace"))[0].get("node") is True:
+            report.kept_node.append(rel)   # a node's page is the brain's: its description stays
         elif not unedited(path.read_bytes(), record["sha"]) and not mirror:
             report.kept_edited.append(rel)
         else:
@@ -670,6 +707,13 @@ def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = Fa
                                   and not excluded(rec.get("from", "")))
     if mirror:
         report.removed = [rel for rel in report.gone_upstream if (brain.vault / rel).exists()]
+    # Pages now under `exclude`: removed unless edited here (then kept, as the brain's own).
+    for rel, rec in sorted(files.items()):
+        if excluded(rec.get("from", "")) and (brain.vault / rel).exists():
+            if unedited((brain.vault / rel).read_bytes(), rec.get("sha", "")) or not rel.endswith(".md"):
+                report.excluded.append(rel)
+            else:
+                report.kept_excluded.append(rel)
     if dry_run:
         return report
     if flat_brain:
@@ -691,13 +735,36 @@ def update(brain: Brain, sid: str, *, new_only: bool = False, dry_run: bool = Fa
                 rec["gone"] = True
         else:
             rec.pop("gone", None)
+    if report.excluded:
+        _remove_excluded(brain, source, files, report.excluded)
+    for rel in report.kept_excluded:
+        files.pop(rel, None)   # the brain's own page now: no longer updated from the source
     if not new_only:
         state["commit"] = snapshot.commit
         state["imported"] = dt.date.today().isoformat()
+        state["exclude"] = exclude_now
     brain.save_lock()
     if rename_moves:
         moves.apply_moves(brain, rename_moves)
     return report
+
+
+def _remove_excluded(brain: Brain, source: dict, files: dict, removed: list[str]) -> None:
+    """Delete pages now under `exclude`; links to them in other pages go to their page on
+    the source's website (or stay as they are, for a local source), and reviewed
+    connections to them are dropped."""
+    import json
+    urls = {rel: web_url(source, files[rel].get("from", "")) for rel in removed}
+    for rel in removed:
+        (brain.vault / rel).unlink(missing_ok=True)
+        files.pop(rel, None)
+    moves.retarget_links(brain, {rel: u for rel, u in urls.items() if u})
+    path = brain.root / "knowledge" / "relationships.json"
+    if path.is_file():
+        rel_data = json.loads(path.read_text(encoding="utf-8"))
+        kept = [r for r in rel_data if r.get("source") not in urls and r.get("target") not in urls]
+        if len(kept) != len(rel_data):
+            path.write_text(json.dumps(kept, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
 
 
 def _remapped(data: bytes, planned: str, remap: dict[str, str]) -> bytes:
